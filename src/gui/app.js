@@ -817,6 +817,7 @@ function openDrawer() {
   $('setTeamHotwordsLimit').value = s.teamHotwordsLimit ?? 6;
   $('setUpload115').checked = !!s.upload115;
   $('setUpload115Keep').value = s.upload115RetentionDays ?? 7;
+  $('setUpload115Password').value = s.upload115Password || '';
   $('setAutoStart').checked = !!s.autoStart;
   $('setWebhook').value = s.webhookUrl || '';
   backdrop.hidden = false;
@@ -876,6 +877,7 @@ $('btnSaveSettings').onclick = safe(async () => {
       teamHotwordsLimit: Math.max(0, Math.min(25, +$('setTeamHotwordsLimit').value || 0)),
       upload115: $('setUpload115').checked,
       upload115RetentionDays: +$('setUpload115Keep').value || 0,
+      upload115Password: $('setUpload115Password').value,
       autoStart: $('setAutoStart').checked,
       webhookUrl: $('setWebhook').value.trim(),
     });
