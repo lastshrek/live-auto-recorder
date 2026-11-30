@@ -59,8 +59,11 @@ class Scheduler {
     // 会让界面上的"正在收尾"卡住几分钟，看起来像卡死。
     this.transcriber = new TranscribeQueue({
       run: (file, item, onProgress, signal) => this._runTranscribe(file, item, onProgress, signal),
-      // 有录制在进行时让路，避免与直拷/转封装抢 CPU
-      isBusy: () => this.recordingCount > 0,
+      // 录制数达到并发上限的一半以上才让路（默认上限 6 → ≥3 场）。
+      // 只有 1~2 场直播时照常转写：引擎限 8 线程、内存 1~2GB，
+      // 直拷阶段的 ffmpeg 几乎不吃 CPU，实测并发不影响录制。
+      // 注意：上传队列仍保持 >0 就停，避免与录制抢 IO 和上行。
+      isBusy: () => this.recordingCount >= Math.max(1, Math.ceil((Number(this.cfg.settings.maxConcurrentRecordings) || 6) / 2)),
       onUpdate: () => this.onEvent && this.onEvent('transcribe', this.transcriber.snapshot()),
       statePath: path.join(ROOT, 'transcribe-state.json'),
     });
