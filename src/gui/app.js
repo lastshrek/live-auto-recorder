@@ -19,15 +19,24 @@ function safe(fn, tag) {
     }
   };
 }
+let toastTimer = null;
 function toast(text) {
   try {
     const m = $('actionStatus');
+    // 同一条提示仍在显示时不要重置计时器：轮询失败之类的连续调用会把倒计时无限续命，
+    // 表现出来就是“toast 永远不自动关闭”。
+    if (!m.hidden && m.textContent === text && toastTimer) return;
     m.textContent = text;
     m.hidden = false;
-    clearTimeout(toast._t);
-    toast._t = setTimeout(() => { m.hidden = true; }, 10000);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { m.hidden = true; toastTimer = null; }, 10000);
   } catch {}
 }
+// 兜底：点击也能关闭，避免任何异常情况下提示一直挡在底部
+toast.dismiss = () => {
+  try { clearTimeout(toastTimer); toastTimer = null; $('actionStatus').hidden = true; } catch {}
+};
+$('actionStatus').onclick = () => toast.dismiss();
 function checked(result) {
   if (!result || result.ok !== true) throw new Error(result?.error || '操作未完成，请查看日志后重试');
   return result;
@@ -678,6 +687,9 @@ $('segFast').onclick = safe(() => setAddMode('fast'), 'segFast');
 $('segProfile').onclick = safe(() => setAddMode('profile'), 'segProfile');
 
 // ---- 添加 ----
+// 添加结果提示的清理计时器必须独立，不能借用 toast 的计时器，
+// 否则会把 toast 的自动关闭计时清掉，提示就永远留在屏幕上了。
+let addMsgTimer = null;
 $('btnAdd').onclick = safe(async () => {
   const btn = $('btnAdd');
   if (btn.disabled) return;
@@ -694,8 +706,8 @@ $('btnAdd').onclick = safe(async () => {
       msg.textContent = `已添加 ✓ ${tag}${r.nickname ? ' · ' + r.nickname : ''}`;
       msg.className = 'msg ok';
       $('inpRid').value = ''; $('inpName').value = '';
-      clearTimeout(toast._t);
-      toast._t = setTimeout(() => { if (msg.className === 'msg ok') msg.textContent = ''; }, 4000);
+      clearTimeout(addMsgTimer);
+      addMsgTimer = setTimeout(() => { if (msg.className === 'msg ok') msg.textContent = ''; }, 4000);
     } else {
       msg.textContent = (r && r.error) || '添加失败'; msg.className = 'msg';
     }
