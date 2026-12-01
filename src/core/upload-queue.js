@@ -116,7 +116,10 @@ class Uploader {
         const putRes = await this._putOnce(url, file, auth, expectSize);
         if (putRes.status >= 200 && putRes.status < 300) {
           const remoteSize = await this._remoteSize(url, auth);
-          if (remoteSize !== null && remoteSize !== expectSize) {
+          if (remoteSize === null) {
+            // 拿不到远端大小就不记账：记账会触发按保留天数删除本地，宁可重传
+            lastError = '无法确认远端大小（暂不记账）';
+          } else if (remoteSize !== expectSize) {
             lastError = `远端大小不一致（本地 ${expectSize} / 远端 ${remoteSize}）`;
           } else {
             return { ok: true, status: putRes.status, remote: url, size: expectSize };
@@ -270,7 +273,35 @@ class Uploader {
     });
   }
 
+  /**
+   * 查询远端文件大小。
+   *
+   * 不能只靠 WebDAV HEAD：OpenList 的 webdav_policy 默认 302_redirect，
+   * HEAD 会被 302 到 115 的下载地址，而 115 对 HEAD 可能返回 500，
+   * 于是长度恒为 null、大小校验形同虚设（记账后就会按保留天数删本地）。
+   * 优先用 OpenList 原生 /api/fs/get 拿驱动返回的真实 size。
+   */
   async _remoteSize(url, auth) {
+    try {
+      const target = new URL(url);
+      const parts = target.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+      if (parts[0] === 'dav') parts.shift();
+      const plain = '/' + parts.join('/');
+      const useApi = await this._ensureToken(target.origin);
+      if (useApi) {
+        const res = await requestOnce(target.origin + '/api/fs/get', {
+          method: 'POST',
+          headers: { Authorization: this._apiToken, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: plain }),
+          timeoutMs: 30_000,
+        });
+        try {
+          const json = JSON.parse(res.body);
+          const size = json && json.data && json.data.size;
+          if (Number.isFinite(Number(size))) return Number(size);
+        } catch { /* 落到 WebDAV 兜底 */ }
+      }
+    } catch { /* 落到 WebDAV 兜底 */ }
     try {
       const res = await requestOnce(url, { method: 'HEAD', headers: { Authorization: auth }, timeoutMs: 30_000 });
       if (res.status >= 200 && res.status < 300) {
