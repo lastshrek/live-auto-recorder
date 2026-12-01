@@ -16,6 +16,11 @@ let _uploadCache = null;  // { at, mtimeMs, records:Set<绝对路径> }
 
 function _resetCache() { _cache.clear(); _uploadCache = null; }
 
+/** 统一成小写绝对路径，避免盘符/分隔符差异导致匹配失败 */
+function _norm(p) {
+  try { return path.resolve(p).toLowerCase(); } catch { return String(p).toLowerCase(); }
+}
+
 /**
  * 读取 115 备份脚本写的 upload-state.json，返回已上传文件的绝对路径集合。
  * 键就是绝对路径，值为 {size, mtimeMs, remote, at}。
@@ -29,7 +34,7 @@ function _loadUploaded(statePath) {
       return _uploadCache.records;
     }
     const data = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-    const records = new Set(Object.keys(data));
+    const records = new Set(Object.keys(data).map(_norm));
     _uploadCache = { path: statePath, mtimeMs: st.mtimeMs, records };
     return records;
   } catch { return new Set(); }
@@ -83,6 +88,12 @@ function statusFor(entry, fallbackRoot, runningMap, uploaded) {
     if (_cache.size > 400) _cache.clear();
   }
   const { hasTxt, hasSrt, hasMd } = cached.value;
+  // 本地文件可能已上传 115 后被清理；这时以 upload-state.json 的记录兜底，
+  // 否则界面会误显示成「未转录 / 未生成」。
+  const remoteHas = (p) => !!(uploaded && uploaded.has(_norm(p)));
+  const txtDone = hasTxt || remoteHas(txt);
+  const srtDone = hasSrt || remoteHas(srt);
+  const mdDone = hasMd || remoteHas(md);
 
   // 转录状态：队列实时进度优先，其次看产物，再次看是否排队
   const live = (runningMap && runningMap.get(video)) || null;
@@ -96,7 +107,7 @@ function statusFor(entry, fallbackRoot, runningMap, uploaded) {
       segments: live.done || 0,
       detail: live.stage || '',
     };
-  } else if (hasTxt || hasSrt) {
+  } else if (txtDone || srtDone) {
     transcribe = { status: 'done', label: '已转录', percent: 100, segments: 0, detail: '' };
   } else if (live && live.status === 'failed') {
     transcribe = { status: 'failed', label: '转录失败', percent: 0, segments: 0, detail: live.error || '' };
@@ -105,13 +116,13 @@ function statusFor(entry, fallbackRoot, runningMap, uploaded) {
   }
 
   // 摘要/推送状态：摘要文件存在即视为已生成并推送（推送紧随生成）
-  const summary = hasMd
+  const summary = mdDone
     ? { status: 'done', label: '已推送', detail: '' }
     : { status: 'pending', label: '未生成', detail: '' };
 
   // 上传状态：以主录像 mp4 是否进 upload-state 为准。
   // 备份脚本按大小匹配，每天 04:00 跑一次；未上传不代表失败，只是还没轮到。
-  const isUploaded = uploaded && uploaded.has(video);
+  const isUploaded = uploaded && uploaded.has(_norm(video));
   const upload = isUploaded
     ? { status: 'done', label: '已备份', detail: '已上传 115 网盘' }
     : { status: 'pending', label: '待备份', detail: '等待每日 04:00 备份' };
