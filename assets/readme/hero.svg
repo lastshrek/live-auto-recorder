@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="heroTitle heroDesc">
+  <title id="heroTitle">直播自动录制 — 开播即录，原画直拷</title>
+  <desc id="heroDesc">项目标题与价值说明，右侧为模拟的直播监控台：红色录制中、蓝色在播、灰色离线；下方显示分片合并并经解码校验后生成完整 MP4。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#162033"/>
+      <stop offset="0.55" stop-color="#0C111B"/>
+      <stop offset="1" stop-color="#080B12"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C4CFE2"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="420" rx="24" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="1199" height="419" rx="24" fill="none" stroke="#22304A"/>
+
+  <!-- 标题区 -->
+  <g id="title-block">
+    <circle cx="74" cy="82" r="19" fill="none" stroke="url(#ring)" stroke-width="4"/>
+    <circle cx="74" cy="82" r="7" fill="#F84A31"/>
+    <text x="108" y="89" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" letter-spacing="1.5" fill="#7388A8">DOUYIN LIVE · AUTO RECORDER</text>
+
+    <text x="56" y="178" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="58" font-weight="700" fill="#F3F7FD">直播自动录制</text>
+
+    <text x="58" y="230" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="25" font-weight="600" fill="#DCE6F5">开播即录 · 原画直拷</text>
+    <text x="58" y="266" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="19" fill="#94A5C0">断流能续，崩溃能恢复；校验不过，绝不替换你的文件。</text>
+
+    <g id="meta-pills">
+      <rect x="56" y="312" width="184" height="40" rx="12" fill="#121C2C" stroke="#2B3B55"/>
+      <text x="148" y="338" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="17" fill="#B9C7DC">Windows / macOS</text>
+
+      <rect x="252" y="312" width="164" height="40" rx="12" fill="#121C2C" stroke="#2B3B55"/>
+      <text x="334" y="338" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="17" fill="#B9C7DC">字幕完全离线</text>
+
+      <rect x="428" y="312" width="200" height="40" rx="12" fill="#121C2C" stroke="#2B3B55"/>
+      <text x="528" y="338" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="17" fill="#B9C7DC">6 路并发 · CPU≈0</text>
+    </g>
+  </g>
+
+  <!-- 项目原生证据：模拟监控台与产物链路 -->
+  <g id="monitor-board">
+    <rect x="676" y="40" width="488" height="340" rx="16" fill="#111927" stroke="#2A3852"/>
+
+    <circle cx="700" cy="64" r="5" fill="#F84A31"/>
+    <circle cx="716" cy="64" r="5" fill="#E8B84B"/>
+    <circle cx="732" cy="64" r="5" fill="#3FD18B"/>
+    <text x="754" y="71" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="19" font-weight="600" fill="#DCE6F5">直播监控台</text>
+    <text x="1140" y="71" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" fill="#7388A8">3 路监控</text>
+    <line x1="676" y1="90" x2="1164" y2="90" stroke="#243149"/>
+
+    <!-- 录制中 -->
+    <rect x="676" y="90" width="4" height="72" fill="#F84A31"/>
+    <circle cx="706" cy="120" r="6" fill="#F84A31"/>
+    <text x="724" y="127" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="21" fill="#EEF3FB">主播 A · 原画</text>
+    <text x="724" y="151" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#90A2BD">01:23:45  ·  1.8 GB</text>
+    <rect x="1000" y="102" width="144" height="34" rx="10" fill="#3A171C" stroke="#7E2B34"/>
+    <text x="1072" y="125" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="18" fill="#FF7B68">● 录制中</text>
+
+    <!-- 在播未录 -->
+    <line x1="676" y1="162" x2="1164" y2="162" stroke="#1E2A3F"/>
+    <circle cx="706" cy="192" r="6" fill="#4C9AFF"/>
+    <text x="724" y="199" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="21" fill="#EEF3FB">主播 B · 在播</text>
+    <text x="724" y="223" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#90A2BD">等待空闲录制车道</text>
+    <rect x="1000" y="174" width="144" height="34" rx="10" fill="#14243D" stroke="#2C507E"/>
+    <text x="1072" y="197" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="18" fill="#7DBBFF">在播</text>
+
+    <!-- 离线 -->
+    <line x1="676" y1="234" x2="1164" y2="234" stroke="#1E2A3F"/>
+    <circle cx="706" cy="264" r="6" fill="#5C6E89"/>
+    <text x="724" y="271" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="21" fill="#EEF3FB">主播 C · 离线</text>
+    <text x="724" y="295" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#90A2BD">轮询中 · 开播自动开始</text>
+    <rect x="1000" y="246" width="144" height="34" rx="10" fill="#171E2A" stroke="#2B3546"/>
+    <text x="1072" y="269" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="18" fill="#8B9AB1">离线</text>
+
+    <!-- 产物链路 -->
+    <rect x="692" y="318" width="456" height="44" rx="11" fill="#0A0E16" stroke="#202B3D"/>
+    <text x="708" y="347" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#90A2BD">分片合并  →  解码校验  →</text>
+    <text x="1008" y="347" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" fill="#4ADE9B">完整 MP4 ✓</text>
+  </g>
+</svg>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="flowTitle flowDesc">
+  <title id="flowTitle">一场录像的五个阶段</title>
+  <desc id="flowDesc">从轮询发现开播、直拷录制、完整性校验、分片合并与拆分，到最终按规则命名归档的流程图。</desc>
+
+  <rect width="1200" height="300" rx="24" fill="#0B1019"/>
+  <rect x="0.5" y="0.5" width="1199" height="299" rx="24" fill="none" stroke="#202C40"/>
+
+  <g id="stage-1">
+    <rect x="36" y="36" width="216" height="196" rx="14" fill="#121B2A" stroke="#293950"/>
+    <text x="56" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="38" font-weight="700" fill="#33445F">01</text>
+    <text x="56" y="126" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#EDF2FA">发现开播</text>
+    <text x="56" y="161" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">轮询 3 秒发现开播</text>
+    <text x="56" y="187" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">主页监控转房间号</text>
+  </g>
+
+  <g id="stage-2">
+    <rect x="264" y="36" width="216" height="196" rx="14" fill="#121B2A" stroke="#293950"/>
+    <text x="284" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="38" font-weight="700" fill="#F84A31">02</text>
+    <text x="284" y="126" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#EDF2FA">直拷录制</text>
+    <text x="284" y="161" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">-c copy，不转码</text>
+    <text x="284" y="187" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">断流自动续录合并</text>
+  </g>
+
+  <g id="stage-3">
+    <rect x="492" y="36" width="216" height="196" rx="14" fill="#121B2A" stroke="#293950"/>
+    <text x="512" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="38" font-weight="700" fill="#33445F">03</text>
+    <text x="512" y="126" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#EDF2FA">完整性校验</text>
+    <text x="512" y="161" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">全量解码验证</text>
+    <text x="512" y="187" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">损坏则保留原件</text>
+  </g>
+
+  <g id="stage-4">
+    <rect x="720" y="36" width="216" height="196" rx="14" fill="#121B2A" stroke="#293950"/>
+    <text x="740" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="38" font-weight="700" fill="#33445F">04</text>
+    <text x="740" y="126" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#EDF2FA">收尾处理</text>
+    <text x="740" y="161" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">分片合并，关键帧拆分</text>
+    <text x="740" y="187" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">空间不足自动等待</text>
+  </g>
+
+  <g id="stage-5">
+    <rect x="948" y="36" width="216" height="196" rx="14" fill="#121B2A" stroke="#293950"/>
+    <text x="968" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="38" font-weight="700" fill="#4ADE9B">05</text>
+    <text x="968" y="126" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="22" font-weight="600" fill="#EDF2FA">归档命名</text>
+    <text x="968" y="161" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">日期_主播_时间_标题</text>
+    <text x="968" y="187" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="16" fill="#93A4BE">同名加序号，不覆盖</text>
+  </g>
+
+  <g id="arrows" fill="#3D5170">
+    <path d="M254 132 L266 132 L266 127 L274 134 L266 141 L266 136 L254 136 Z"/>
+    <path d="M482 132 L494 132 L494 127 L502 134 L494 141 L494 136 L482 136 Z"/>
+    <path d="M710 132 L722 132 L722 127 L730 134 L722 141 L722 136 L710 136 Z"/>
+    <path d="M938 132 L950 132 L950 127 L958 134 L950 141 L950 136 L938 136 Z"/>
+  </g>
+
+  <text x="36" y="266" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="18" fill="#7E90AA">录制永远优先：后处理低优先级运行，字幕转写在录制期间排队等待。</text>
+</svg>
