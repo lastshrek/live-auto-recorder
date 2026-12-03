@@ -41,3 +41,5 @@ runtime/
 
 __pycache__/
 *.pyc
+transcribe-state.json
+transcribe-state.json.*
