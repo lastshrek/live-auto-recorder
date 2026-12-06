@@ -98,6 +98,22 @@ function buildConcatList(session, listPath) {
   fs.writeFileSync(listPath, lines.join('\n') + '\n');
 }
 
+/**
+ * 实时字幕的原始名「主播_房间号_20261206_140811」转成摘要服务可解析的正式名：
+ *   「2026-12-06_主播_14-08-11_未命名主题」
+ * 这样推送标题能解析出「主播 2026年12月6日：14:08 场次」，
+ * 而不是回退到只有主播名。
+ */
+function formalBaseFromSession(session) {
+  const m = session.base.match(/^(.+)_(\d+)_(\d{8})_(\d{6})$/);
+  if (!m) return null;
+  const [, nick, , dateStr, timeStr] = m;
+  const y = dateStr.slice(0, 4), mo = dateStr.slice(4, 6), d = dateStr.slice(6, 8);
+  const hh = timeStr.slice(0, 2), mm = timeStr.slice(2, 4), ss = timeStr.slice(4, 6);
+  const nickClean = nick.replace(/（$/g, '');   // 截断的半括号修复由 session.js 处理
+  return `${y}-${mo}-${d}_${nickClean}_${hh}-${mm}-${ss}_未命名主题`;
+}
+
 /** 从 live.srt 生成供摘要服务识别的 .txt（去掉序号与时间轴，保留正文）。 */
 function srtToTxt(srtPath, txtPath) {
   const content = fs.readFileSync(srtPath, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
@@ -230,7 +246,11 @@ function tick() {
       log(`场次结束，停止实时转写: ${path.basename(key)}（正式字幕随后由 App 生成）`);
       job.stop();
       jobs.delete(key);
-      const liveTxt = job.srt.replace('.live.srt', '.live.txt');
+      // 用正式命名格式生成 .live.txt，让摘要服务解析出完整标题（含场次时间）
+      const formal = formalBaseFromSession(job.session);
+      const liveTxt = formal
+        ? path.join(job.session.dir, formal + '.live.txt')
+        : job.srt.replace('.live.srt', '.live.txt');
       try {
         if (srtToTxt(job.srt, liveTxt)) {
           log(`已生成摘要用文字稿: ${path.basename(liveTxt)} → 等待摘要服务推送`);
