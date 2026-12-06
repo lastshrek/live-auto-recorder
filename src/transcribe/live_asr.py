@@ -47,6 +47,7 @@ def main():
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--vad-model", required=True)
     ap.add_argument("--srt", required=True, help="实时字幕输出路径")
+    ap.add_argument("--resume", action="store_true", help="从已有 srt 恢复：跳过已转写的音频时长，字幕追加而非覆盖")
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--hotwords", default="")
     ap.add_argument("--language", default="")
@@ -89,12 +90,29 @@ def main():
             except Exception:
                 pass
 
-    # 清空字幕文件（直播开始前）
-    with open(args.srt, "w", encoding="utf-8") as f:
-        f.write("")
+    # 恢复模式：从已有 srt 读回已写条数和最后时间戳，字幕追加而非清空
+    import re
+    existing_index = 0
+    skip_seconds = 0.0
+    if args.resume and os.path.exists(args.srt):
+        with open(args.srt, encoding="utf-8") as f:
+            old = f.read()
+        numbers = [int(x) for x in re.findall(r'(?m)^(\d+)$', old)]
+        existing_index = max(numbers) if numbers else 0
+        times = re.findall(r'(\d{2}):(\d{2}):(\d{2}),(\d{3}) -->', old)
+        if times:
+            h, m, s, ms = times[-1]
+            skip_seconds = int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+        log_msg = f"恢复模式：已有 {existing_index} 条字幕，跳过前 {skip_seconds:.1f}s 音频"
+        print(log_msg, file=sys.stderr, flush=True)
+    else:
+        with open(args.srt, "w", encoding="utf-8") as f:
+            f.write("")
 
-    index = 0
-    sample_pos = 0          # 当前已送入 VAD 的采样数，用于算时间戳
+    index = existing_index
+    skip_samples = int(skip_seconds * 16000)
+    fed_samples = 0         # 本次进程已送入 VAD 的采样数
+    sample_pos = skip_samples  # 全局采样位置（用于时间戳）
     window = 512            # Silero 固定窗长（16k 下 32ms）
     buf = bytearray()
     t0 = time.time()
@@ -118,17 +136,24 @@ def main():
         print(f"LR_LIVE seg={index} start={start:.1f} text={text[:40]}", file=sys.stderr, flush=True)
 
     def feed_chunk(samples):
-        nonlocal sample_pos
+        nonlocal fed_samples
         for i in range(0, len(samples), window):
             piece = samples[i:i + window]
+            # 恢复模式：丢弃已转写过的音频，但保持 VAD 的采样位置连续
+            if fed_samples < skip_samples:
+                remain = skip_samples - fed_samples
+                if len(piece) <= remain:
+                    fed_samples += len(piece)
+                    continue
+                piece = piece[remain:]
+                fed_samples += remain
             vad.accept_waveform(piece)
             while not vad.empty():
                 seg = vad.front
-                # VAD 的 seg.start 是相对已喂入音频的绝对采样位置，与
-                # run_asr.py 的批量模式一致；这里不再叠加 sample_pos。
-                flush_segment(int(seg.start), seg.samples.copy())
+                # VAD 的 seg.start 是相对本次已喂入音频的位置，叠加跳过量得到全局时间戳
+                flush_segment(skip_samples + int(seg.start), seg.samples.copy())
                 vad.pop()
-            sample_pos += len(piece)
+            fed_samples += len(piece)
 
     try:
         while True:
@@ -147,7 +172,7 @@ def main():
         vad.flush()
         while not vad.empty():
             seg = vad.front
-            flush_segment(int(seg.start), seg.samples.copy())
+            flush_segment(skip_samples + int(seg.start), seg.samples.copy())
             vad.pop()
     except BrokenPipeError:
         pass
@@ -157,7 +182,7 @@ def main():
     elapsed = time.time() - t0
     print(json.dumps({
         "ok": True, "segments": index,
-        "seconds": round(sample_pos / 16000, 1),
+        "seconds": round((skip_samples + fed_samples) / 16000, 1),
         "elapsed": round(elapsed, 1),
         "srt": args.srt,
     }, ensure_ascii=False), flush=True)

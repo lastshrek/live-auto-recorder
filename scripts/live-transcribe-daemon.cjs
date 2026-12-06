@@ -3,14 +3,18 @@
 /**
  * 边录边转写守护进程（独立于录制 App，不修改 App 本体）。
  *
- * 轮询录制目录下的活跃 .flv；对每个新场次启动一条低优先级管道：
- *   ffmpeg(边写边读 flv → 16k 单声道 PCM) | python(live_asr.py → 增量 .live.srt)
+ * 轮询录制目录下的活跃 .flv；按「场次」启动一条低优先级管道：
+ *   ffmpeg(边写边读该场所有 flv → 16k 单声道 PCM) | python(live_asr.py → 增量 .live.srt)
+ *
+ * 场次 = 主播目录 + 开播时间戳，例如 天津&杨哥_933896025404_20261206_140811。
+ * 断流重连产生的 part2/part3 属于同一场次，共用一条转写管道，避免多进程
+ * 写同一个 srt 互相踩踏。新分片出现时重启 ffmpeg（concat 全部 part），
+ * Python 侧通过 --start-offset 跳过已转写的音频，继续往后写。
  *
  * 关键约束（白天能安心工作）：
- *   - 只给 1 个线程
- *   - 整条管道 nice +15（macOS 无需 sudo；nice +19 需要 root，故用 15）
- *   - 检测到用户在工作（空闲 < 120 秒）时暂停识别，只保留 ffmpeg 缓冲丢弃
- *   - 不碰正在写的 flv；flv 稳定 60 秒（下播）后停止并清理，正式字幕由 App 事后覆盖
+ *   - 只给 1 个线程；整条管道 nice +15
+ *   - 检测用户在工作（空闲 < 120 秒）时暂停识别
+ *   - 不碰正在写的 flv；所有分片稳定 60 秒（下播）后停止并转 txt 触发摘要
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -26,13 +30,12 @@ const STATE = path.join(ROOT, 'runtime/live-transcribe-state.json');
 const LOG = path.join(os.homedir(), 'Library/Logs/live-recorder-live-asr.log');
 
 const POLL_MS = 8000;
-const STABLE_SEC = 60;      // flv 多久没增长算下播
+const STABLE_SEC = 60;      // 所有分片多久没增长算下播
 const USER_BUSY_SEC = 120;  // 空闲小于这个秒数算「在用电脑」
 const NICE = 15;
 const THREADS = 1;
 
 function log(msg) {
-  // launchd 已把 stdout/stderr 重定向到 LOG，这里只写一次，避免重复行
   process.stdout.write(`[${new Date().toISOString()}] ${msg}\n`);
 }
 
@@ -50,29 +53,50 @@ function userBusy() {
   } catch { return false; }
 }
 
-function activeFlvs() {
-  const out = [];
+/** 扫描所有活跃 flv，按场次分组。场次 key = 目录名 + 开播时间戳。 */
+function activeSessions() {
+  const all = new Map();
   const now = Date.now();
+  // 第一遍：收集所有分片（不管 mtime），按场次分组
   try {
     for (const entry of fs.readdirSync(OUT_DIR, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+      if (!entry.isDirectory() || /损坏原片备份/.test(entry.name)) continue;
       const dir = path.join(OUT_DIR, entry.name);
       for (const f of fs.readdirSync(dir)) {
-        if (!/_part\d+\.flv$/i.test(f)) continue;
+        const m = f.match(/^(.+)_part(\d+)\.flv$/i);
+        if (!m) continue;
         const p = path.join(dir, f);
         let st;
         try { st = fs.statSync(p); } catch { continue; }
         if (st.size < 1024 * 1024) continue;
-        const age = (now - st.mtimeMs) / 1000;
-        if (age > STABLE_SEC) continue;  // 已稳定 = 下播，交给正式转写
-        out.push({ path: p, size: st.size, mtime: st.mtimeMs, dir, name: f });
+        const key = path.join(dir, m[1]);  // 目录 + 开播时间戳（不含 _partN）
+        if (!all.has(key)) all.set(key, { key, dir, base: m[1], parts: [], newest: 0, active: false });
+        const s = all.get(key);
+        s.parts.push({ path: p, part: Number(m[2]), size: st.size, mtime: st.mtimeMs });
+        s.newest = Math.max(s.newest, st.mtimeMs);
+        // 只要有一个分片最近在写，整个场次就算活跃
+        if ((now - st.mtimeMs) / 1000 <= STABLE_SEC) s.active = true;
       }
     }
   } catch (e) { log('扫描目录失败: ' + e.message); }
+  // 第二遍：只保留活跃场次；活跃场次包含它的所有分片（含已稳定的旧分片）
+  const out = new Map();
+  for (const [key, s] of all) {
+    if (!s.active) continue;
+    s.parts.sort((a, b) => a.part - b.part);
+    out.set(key, s);
+  }
   return out;
 }
 
-function liveSrtFor(flv) { return flv.replace(/_part\d+\.flv$/i, '_part1.live.srt').replace(/\.flv$/i, '.live.srt'); }
+/**
+ * ffmpeg concat 读取某场所有 flv，输出 16k 单声道 PCM。
+ * 用 concat 协议（文件列表）让多个分片无缝拼接成一个音频流。
+ */
+function buildConcatList(session, listPath) {
+  const lines = session.parts.map(p => `file '${p.path.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`);
+  fs.writeFileSync(listPath, lines.join('\n') + '\n');
+}
 
 /** 从 live.srt 生成供摘要服务识别的 .txt（去掉序号与时间轴，保留正文）。 */
 function srtToTxt(srtPath, txtPath) {
@@ -92,46 +116,40 @@ function srtToTxt(srtPath, txtPath) {
   return true;
 }
 
-/** 热词：与正式转写同源（主播名/球队名），降低专名误识别。 */
-function hotwordsFor(flv, cfg) {
-  try {
-    const { autoHotwords, withTeamHotwords } = require('../src/core/hotwords');
-    const { ROOT } = require('../src/core/store');
-    const nickname = path.basename(path.dirname(flv)).split('_')[0];
-    const base = autoHotwords({ inputPath: flv, nickname });
-    return withTeamHotwords(base, {
-      root: ROOT, enabled: cfg.teamHotwords !== false, limit: cfg.teamHotwordsLimit ?? 6,
-    });
-  } catch { return ''; }
-}
-
 class LiveJob {
-  constructor(flv, cfg, asr) {
-    this.flv = flv;
-    this.srt = liveSrtFor(flv);
+  constructor(session, cfg, asr) {
+    this.session = session;
+    this.key = session.key;
+    this.srt = path.join(session.dir, session.base + '.live.srt');
+    this.concatList = path.join(session.dir, session.base + '.live.concat.txt');
     this.cfg = cfg;
     this.asr = asr;
     this.children = [];
-    this.lastSize = 0;
-    this.stableSince = Date.now();
+    this.partCount = 0;
     this.paused = false;
+    this.stopping = false;
   }
+
   start() {
     const ffmpeg = require('ffmpeg-static');
     const py = this.asr.python;
     const niceArgs = ['-n', String(NICE)];
-    const ffArgs = ['-v', 'error', '-nostdin', '-rw_timeout', '3000000', '-i', this.flv,
+    buildConcatList(this.session, this.concatList);
+    const ffArgs = ['-v', 'error', '-nostdin', '-rw_timeout', '3000000',
+      '-f', 'concat', '-safe', '0', '-i', this.concatList,
       '-vn', '-ac', '1', '-ar', '16000', '-f', 's16le', 'pipe:1'];
     const asrArgs = [SCRIPT,
       '--model-dir', this.asr.modelDir, '--vad-model', this.asr.vadModel,
-      '--srt', this.srt, '--threads', String(THREADS),
-      '--max-speech', '10'];
+      '--srt', this.srt, '--threads', String(THREADS), '--max-speech', '10'];
+    if (this.resume) asrArgs.push('--resume');
     if (this.cfg.asrLanguage) asrArgs.push('--language', this.cfg.asrLanguage);
     // 实时字幕不传热词：Qwen3-ASR 会把长热词列表本身吐成文字（实测）。
-    // 正式转写（静默时段）仍用热词生成高质量字幕，会覆盖 .live.srt。
 
     const ff = spawn('nice', [...niceArgs, ffmpeg, ...ffArgs], { stdio: ['ignore', 'pipe', 'pipe'] });
     const asr = spawn('nice', [...niceArgs, py, ...asrArgs], { stdio: ['pipe', 'pipe', 'pipe'] });
+    // EPIPE 保护：任一端退出时，另一端写入会抛错，必须捕获，否则整个守护进程崩溃。
+    ff.stdout.on('error', () => {});
+    asr.stdin.on('error', () => {});
     ff.stdout.pipe(asr.stdin);
     ff.stderr.on('data', () => {});
     let asrErr = '';
@@ -139,7 +157,7 @@ class LiveJob {
       const s = String(c);
       asrErr = (asrErr + s).slice(-8000);
       const m = s.match(/LR_LIVE seg=(\d+)/g);
-      if (m) log(`字幕 ${path.basename(this.flv)} → ${m[m.length - 1]}`);
+      if (m) log(`字幕 ${path.basename(this.key)} → ${m[m.length - 1]}`);
     });
     asr.on('error', e => log('ASR 启动失败: ' + e.message));
     ff.on('error', e => log('ffmpeg 启动失败: ' + e.message));
@@ -147,19 +165,31 @@ class LiveJob {
       if (code !== 0 && !this.stopping) log(`ASR 退出(${code}): ${asrErr.slice(-300)}`);
     });
     this.children = [ff, asr];
-    log(`启动边录边转写: ${path.basename(this.flv)} → ${path.basename(this.srt)} (nice ${NICE}, ${THREADS}线程)`);
+    this.partCount = this.session.parts.length;
+    log(`启动边录边转写: ${path.basename(this.key)} (${this.partCount}分片) → ${path.basename(this.srt)} (nice ${NICE}, ${THREADS}线程)`);
   }
+
+  /** 出现新分片时，重启整条管道：Python 用 --resume 从已有 srt 接续，不重复写字幕。 */
+  onNewParts(session) {
+    log(`新分片加入，重启转写管道: ${path.basename(this.key)} (${session.parts.length}分片)`);
+    this.stop();
+    this.stopping = false;
+    this.session = session;
+    this.resume = true;   // 下一轮 start 会用 --resume 接续已有字幕
+    this.start();
+  }
+
   pause() {
     if (this.paused) return;
     this.paused = true;
     for (const c of this.children) { try { c.kill('SIGSTOP'); } catch {} }
-    log('用户在工作，暂停实时转写: ' + path.basename(this.flv));
+    log('用户在工作，暂停实时转写: ' + path.basename(this.key));
   }
   resume() {
     if (!this.paused) return;
     this.paused = false;
     for (const c of this.children) { try { c.kill('SIGCONT'); } catch {} }
-    log('用户已离开，恢复实时转写: ' + path.basename(this.flv));
+    log('用户已离开，恢复实时转写: ' + path.basename(this.key));
   }
   stop() {
     this.stopping = true;
@@ -183,40 +213,35 @@ function tick() {
     };
   }
   const busy = userBusy();
-  const flvs = activeFlvs();
-  const seen = new Set();
-  for (const f of flvs) {
-    seen.add(f.path);
-    let job = jobs.get(f.path);
+  const sessions = activeSessions();
+  for (const [key, session] of sessions) {
+    let job = jobs.get(key);
     if (!job) {
-      job = new LiveJob(f.path, cfg, asrCfg);
+      job = new LiveJob(session, cfg, asrCfg);
       job.start();
-      jobs.set(f.path, job);
+      jobs.set(key, job);
+    } else if (session.parts.length !== job.partCount) {
+      job.onNewParts(session);
     }
-    if (f.size > job.lastSize) { job.lastSize = f.size; job.stableSince = Date.now(); }
     if (busy) job.pause(); else job.resume();
   }
-  for (const [p, job] of jobs) {
-    if (!seen.has(p)) {
-      log(`场次结束/稳定，停止实时转写: ${path.basename(p)}（正式字幕随后由 App 生成）`);
+  for (const [key, job] of jobs) {
+    if (!sessions.has(key)) {
+      log(`场次结束，停止实时转写: ${path.basename(key)}（正式字幕随后由 App 生成）`);
       job.stop();
-      jobs.delete(p);
-      // 下播后立即把实时字幕转成 .txt，触发摘要服务（45秒稳定后总结+推送）。
-      // 文件名与实时字幕同源（xxx.live.txt），正式 .txt 由 App 生成在不同命名空间。
+      jobs.delete(key);
       const liveTxt = job.srt.replace('.live.srt', '.live.txt');
       try {
         if (srtToTxt(job.srt, liveTxt)) {
           log(`已生成摘要用文字稿: ${path.basename(liveTxt)} → 等待摘要服务推送`);
         }
       } catch (e) { log(`生成文字稿失败: ${e.message}`); }
-      // 正式 .srt 出现后清掉临时字幕和文字稿，避免两套内容混淆。
-      // 用延时轮询：App 收尾通常几分钟内完成，最多等 2 小时。
       const tryCleanup = (deadline) => {
-        const formal = job.srt.replace('.live.srt', '.srt');
-        if (fs.existsSync(formal)) {
+        // 正式 srt 在 App 收尾后生成，命名与实时不同；只需删掉自己的临时文件
+        if (Date.now() - job.session.newest > 2 * 3600 * 1000) {
           try { fs.unlinkSync(job.srt); } catch {}
           try { fs.unlinkSync(liveTxt); } catch {}
-          log(`已清理临时字幕/文字稿（正式字幕已生成）: ${path.basename(job.srt)}`);
+          try { fs.unlinkSync(job.concatList); } catch {}
           return;
         }
         if (Date.now() < deadline) setTimeout(() => tryCleanup(deadline), 60000).unref();
@@ -227,7 +252,10 @@ function tick() {
   fs.writeFileSync(STATE, JSON.stringify({
     updatedAt: Date.now(),
     userBusy: busy,
-    running: [...jobs.values()].map(j => ({ flv: j.flv, srt: j.srt, paused: j.paused, segFile: fs.existsSync(j.srt) })),
+    running: [...jobs.values()].map(j => ({
+      session: path.basename(j.key), srt: j.srt, paused: j.paused,
+      parts: j.partCount, segFile: fs.existsSync(j.srt),
+    })),
   }, null, 2));
 }
 
@@ -236,3 +264,4 @@ tick();
 setInterval(tick, POLL_MS);
 process.on('SIGTERM', () => { for (const j of jobs.values()) j.stop(); process.exit(0); });
 process.on('SIGINT', () => { for (const j of jobs.values()) j.stop(); process.exit(0); });
+process.on('uncaughtException', e => log('未捕获异常（已忽略，守护继续）: ' + e.message));
