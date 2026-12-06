@@ -137,6 +137,7 @@ test('界面渲染：running 进度写入进度条，空闲时显示上次结果
   const element = () => ({
     textContent: '', title: '', hidden: false, style: {}, dataset: {}, children: [],
     setAttribute(n, v) { this[n] = v; },
+    remove() {}, after() {},
     classList: { add() {}, remove() {}, toggle() {} },
     querySelector() { return this._track || (this._track = element()); },
     appendChild(n) { this.children.push(n); }, append(...n) { this.children.push(...n); },
@@ -145,6 +146,7 @@ test('界面渲染：running 进度写入进度条，空闲时显示上次结果
   const elements = {};
   const ctx = {
     state: {},
+    safe: fn => fn,
     $: id => elements[id] || (elements[id] = element()),
     document: { createElement: () => element() },
   };

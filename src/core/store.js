@@ -38,15 +38,17 @@ const DEFAULT = {
     minSizeMB: 0,      // 默认保留并处理短场内容
     autoPartMerge: true, // 相邻分片自动合并(断流重连/轮换的分片无缝并回一个文件, 对齐 biliLive-tools)
     preventSleep: false, // 录制期间阻止系统休眠
-    postConcurrency: 2, // 媒体处理共享上限；录制时至多2路，拉流停滞时降至1路
+    postConcurrency: 1, // 媒体处理共享上限，低资源默认串行
     segmentMin: 30,    // 旧字段, 仅向后兼容(读取时迁移到 segment)
     keepDays: 0,       // 录像保留天数(0=永久)
     webhookUrl: '',    // 事件通知(开播/录完/磁盘), POST JSON
     autoStart: false,  // 开机自启
-    postQuietEnabled: false,
+    postQuietEnabled: true,
     postQuietStart: '23:00',
     postQuietEnd: '08:00',
-    autoTranscribe: false, // 录完自动转字幕(默认关：转写吃 CPU，不能悄悄替用户开)
+    transcribeAnyTime: false, // 手动全天模式，仍须无人直播且无录制收尾
+    transcribeEnabled: true, // 转写总开关：关闭时保留队列并暂停执行
+    autoTranscribe: true, // 自动字幕只在夜间且无主播直播/录制/收尾任务时运行
     // 转写语种/方言提示。Qwen3-ASR 用英文名，'Tianjin' 即天津话；
     // 空串表示交给模型自动判断。默认天津话：方言若不定向，容易被统一成普通话。
     asrLanguage: 'Tianjin',
@@ -138,7 +140,7 @@ function mergeConfig(c,recovered,{noSave=false}={}){
   for(const [key,[min,max]] of Object.entries(ranges)){
     const n=Number(merged.settings[key]);merged.settings[key]=Number.isFinite(n)?Math.max(min,Math.min(max,n)):DEFAULT.settings[key];
   }
-  for(const key of ['keepRaw','autoPartMerge','preventSleep','autoStart','postQuietEnabled'])if(typeof merged.settings[key]!=='boolean')merged.settings[key]=DEFAULT.settings[key];
+  for(const key of ['keepRaw','autoPartMerge','preventSleep','autoStart','postQuietEnabled','transcribeEnabled','transcribeAnyTime'])if(typeof merged.settings[key]!=='boolean')merged.settings[key]=DEFAULT.settings[key];
   merged.settings.asrLanguage=normalizeAsrLanguage(merged.settings.asrLanguage);
   // 球队热词开关与上限：上限限 0..25（内置表 25 个词），非法值回默认 6。
   if(typeof merged.settings.teamHotwords!=='boolean')merged.settings.teamHotwords=DEFAULT.settings.teamHotwords;

@@ -440,6 +440,16 @@ if (!app.requestSingleInstanceLock()) {
     if (r && r.ok) pushState();
     return r;
   });
+  H('transcribe:pause', (_e, id) => {
+    const r = sched.transcriber.pause(id);
+    if (r && r.ok) pushState();
+    return r;
+  });
+  H('transcribe:resume', (_e, id) => {
+    const r = sched.transcriber.resume(id);
+    if (r && r.ok) pushState();
+    return r;
+  });
 
   H('settings:update', (_e, patch) => {
     if (patch && typeof patch.webhookUrl === 'string' && !webhookUrlSafe(patch.webhookUrl) && patch.webhookUrl) {

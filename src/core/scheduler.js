@@ -59,11 +59,13 @@ class Scheduler {
     // 会让界面上的"正在收尾"卡住几分钟，看起来像卡死。
     this.transcriber = new TranscribeQueue({
       run: (file, item, onProgress, signal) => this._runTranscribe(file, item, onProgress, signal),
-      // 录制数达到并发上限的一半以上才让路（默认上限 6 → ≥3 场）。
-      // 只有 1~2 场直播时照常转写：引擎限 8 线程、内存 1~2GB，
-      // 直拷阶段的 ffmpeg 几乎不吃 CPU，实测并发不影响录制。
-      // 注意：上传队列仍保持 >0 就停，避免与录制抢 IO 和上行。
-      isBusy: () => this.recordingCount >= Math.max(1, Math.ceil((Number(this.cfg.settings.maxConcurrentRecordings) || 6) / 2)),
+      // 字幕只在配置的后处理静音时段运行，且须完全没有直播录制或收尾任务。
+      // 保留 isBusy 接口名：不满足条件时队列等待或暂停当前转写。
+      isBusy: () => {
+        const { quietHours } = require('./quiet-hours');
+        const anyoneLive = [...this.tasks.values()].some(t => !!t.lastInfo?.live);
+        return this.cfg.settings.transcribeEnabled === false || (!this.cfg.settings.transcribeAnyTime && !quietHours(this.cfg.settings).active) || anyoneLive || this.activeWriteCount > 0;
+      },
       onUpdate: () => this.onEvent && this.onEvent('transcribe', this.transcriber.snapshot()),
       statePath: path.join(ROOT, 'transcribe-state.json'),
     });
@@ -913,6 +915,8 @@ class Scheduler {
     if (Number.isFinite(+patch.minSizeMB)) s.minSizeMB = Math.min(100000, Math.max(0, +patch.minSizeMB));
     if (typeof patch.autoPartMerge === 'boolean') s.autoPartMerge = patch.autoPartMerge;
     if (typeof patch.preventSleep === 'boolean') s.preventSleep = patch.preventSleep;
+    if (typeof patch.transcribeAnyTime === 'boolean') s.transcribeAnyTime = patch.transcribeAnyTime;
+    if (typeof patch.transcribeEnabled === 'boolean') s.transcribeEnabled = patch.transcribeEnabled;
     if (typeof patch.autoTranscribe === 'boolean') s.autoTranscribe = patch.autoTranscribe;
     if (typeof patch.asrLanguage === 'string') {
       // 白名单校验在 store 里统一做：不相识的值退回天津话，避免任意字符串进识别 prompt

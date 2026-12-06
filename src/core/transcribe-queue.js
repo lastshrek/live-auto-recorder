@@ -7,9 +7,8 @@
  * 1) 不阻塞后处理。转写要跑几分钟，若塞进 postprocess 队列，会把
  *    "正在收尾"的任务卡在那里，界面上看起来像卡死。所以独立成队列。
  *
- * 2) 录制期间不抢 CPU。转写是 CPU 密集型（4 小时约 8-15 分钟 4 线程），
- *    而录制链路在做 -c copy 直拷、以及收尾转封装。同时跑会让录制容易
- *    出问题。这里在「有录制任务进行中」时直接延后，等空闲再说。
+ * 2) 只在夜间且没有主播直播、录制或收尾任务时使用 CPU。若条件变化，
+ *    中断当前转写并将文件重新排队，符合条件后从该文件开头继续。
  *
  * 3) 失败绝不污染录像状态。录像已经成功落盘了，字幕只是附加产物。
  *    转写失败只写日志与自身状态，不改 recorder/history 的 status。
@@ -35,6 +34,14 @@ class TranscribeQueue {
     this._timer = null;
     this._stopped = false;
     this._controller = null;         // 当前任务的 AbortController，退出时中断子进程
+    this._policyTimer = setInterval(() => {
+      if (this.running && !this.running._manualPaused && this.isBusy()) {
+        this.running._deferred = true;
+        try { this._controller?.abort(); } catch { /* 子进程可能刚结束 */ }
+      }
+      if (!this.running && this.queue.length) this._schedule(0);
+    }, 2000);
+    this._policyTimer.unref?.();
   }
 
   /** 原子写盘。statePath 未配置时静默跳过（单元测试不需要落盘）。 */
@@ -80,7 +87,7 @@ class TranscribeQueue {
         file: rec.file,
         name: rec.name || path.basename(rec.file),
         reason: rec.reason || 'auto',
-        status: ['queued', 'waiting', 'processing', 'done', 'failed', 'canceled'].includes(rec.status) ? rec.status : 'queued',
+        status: ['queued', 'waiting', 'processing', 'paused', 'done', 'failed', 'canceled'].includes(rec.status) ? rec.status : 'queued',
         stage: rec.stage || '等待转写',
         percent: Number.isFinite(rec.percent) ? rec.percent : 0,
         done: rec.done || 0, total: rec.total || 0,
@@ -91,6 +98,7 @@ class TranscribeQueue {
       };
       this.items.push(item);
       if (item.status === 'done' || item.status === 'failed' || item.status === 'canceled') continue;
+      if (item.status === 'paused') continue;
       if (!fs.existsSync(item.file)) {
         item.status = 'failed';
         item.stage = '源文件已不存在';
@@ -178,10 +186,57 @@ class TranscribeQueue {
       return { ok: true };
     }
     const item = this.items.find(i => i.id === id);
+    if (item && item.status === 'paused') {
+      item.status = 'canceled';
+      item.stage = '已取消';
+      item.updatedAt = Date.now();
+      this._save();
+      this.onUpdate();
+      return { ok: true };
+    }
     if (item && ['done', 'failed', 'canceled'].includes(item.status)) {
       return { ok: false, error: '该任务已结束，无需取消' };
     }
     return { ok: false, error: '未找到该转写任务' };
+  }
+
+  pause(id) {
+    if (!id || typeof id !== 'string') return { ok: false, error: '缺少任务 id' };
+    const item = this.running?.id === id ? this.running : this.queue.find(q => q.id === id);
+    if (!item) return { ok: false, error: '未找到可暂停的转写任务' };
+    if (item.status === 'paused' || item._manualPaused) return { ok: true };
+    item._manualPaused = true;
+    delete item._deferred;
+    item.updatedAt = Date.now();
+    if (this.running === item) {
+      item.stage = '正在暂停…';
+      this._save();
+      this.onUpdate();
+      try { this._controller?.abort(); } catch { /* 子进程可能刚结束 */ }
+    } else {
+      this.queue = this.queue.filter(q => q !== item);
+      item.status = 'paused';
+      item.stage = '人工暂停（恢复时从头转写）';
+      this._save();
+      this.onUpdate();
+    }
+    return { ok: true };
+  }
+
+  resume(id) {
+    if (!id || typeof id !== 'string') return { ok: false, error: '缺少任务 id' };
+    const item = this.items.find(i => i.id === id && i.status === 'paused');
+    if (!item) return { ok: false, error: '该任务当前没有暂停' };
+    item._manualPaused = false;
+    delete item._deferred;
+    item.status = 'queued';
+    item.stage = '等待转写';
+    item.updatedAt = Date.now();
+    if (!this.queue.includes(item)) this.queue.push(item);
+    this._save();
+    this.onUpdate();
+    this._schedule(0);
+    return { ok: true };
   }
 
   _schedule(delayMs) {
@@ -198,9 +253,7 @@ class TranscribeQueue {
   _pump() {
     if (this._stopped || this.running || !this.queue.length) return;
 
-    // 有录制在进行：延后，不抢 CPU。这里不用等到完全没录制，
-    // 因为直播可能连播数小时，无限等下去等于不转。策略是
-    // 「录制数达到上限的一半以上时让路」，否则照常跑。
+    // 策略由 Scheduler 提供：夜间时段外或仍有主播直播/录制/收尾时都延后。
     if (this.isBusy()) {
       const head = this.queue[0];
       if (head.status !== 'waiting') {
@@ -210,7 +263,7 @@ class TranscribeQueue {
         this.onUpdate();
         this._save();
       }
-      this._schedule(30_000);
+      this._schedule(15_000);
       return;
     }
 
@@ -265,6 +318,29 @@ class TranscribeQueue {
         this._save();
       })
       .catch(e => {
+        if (item._manualPaused && !this._stopped) {
+          item.status = 'paused';
+          item.stage = '人工暂停（恢复时从头转写）';
+          item.updatedAt = Date.now();
+          item.percent = 0;
+          item.done = 0;
+          item.total = 0;
+          delete item._deferred;
+          this._save();
+          return;
+        }
+        if (item._deferred && !this._stopped) {
+          item.status = 'waiting';
+          item.stage = '等待夜间且无直播时继续';
+          item.updatedAt = Date.now();
+          item.percent = 0;
+          item.done = 0;
+          item.total = 0;
+          delete item._deferred;
+          this.queue.unshift(item);
+          this._save();
+          return;
+        }
         // 只记在自己身上，不动录像的任何状态
         if (item._canceled) {
           item.status = 'canceled';
@@ -283,8 +359,8 @@ class TranscribeQueue {
         this.running = null;
         this._controller = null;
         this.onUpdate();
-        // 稍等再跑下一个，避免连续占满 CPU
-        this._schedule(1500);
+        // 策略不满足时低频检查，避免空转；空闲后再恢复队列。
+        this._schedule(this.isBusy() ? 15_000 : 1500);
       });
   }
 
@@ -293,6 +369,7 @@ class TranscribeQueue {
     return {
       pending: this.queue.length + (this.running ? 1 : 0),
       running: this.running ? {
+        id: this.running.id,
         name: this.running.name, file: this.running.file,
         percent: this.running.percent || 0,
         done: this.running.done || 0, total: this.running.total || 0,
@@ -309,6 +386,7 @@ class TranscribeQueue {
 
   stop() {
     this._stopped = true;
+    clearInterval(this._policyTimer);
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
     // 中断正在跑的引擎子进程，避免退出后留下孤儿进程继续写同一个字幕
     if (this._controller) { try { this._controller.abort(); } catch {} }

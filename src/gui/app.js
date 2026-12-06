@@ -19,24 +19,15 @@ function safe(fn, tag) {
     }
   };
 }
-let toastTimer = null;
 function toast(text) {
   try {
     const m = $('actionStatus');
-    // 同一条提示仍在显示时不要重置计时器：轮询失败之类的连续调用会把倒计时无限续命，
-    // 表现出来就是“toast 永远不自动关闭”。
-    if (!m.hidden && m.textContent === text && toastTimer) return;
     m.textContent = text;
     m.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { m.hidden = true; toastTimer = null; }, 10000);
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { m.hidden = true; }, 10000);
   } catch {}
 }
-// 兜底：点击也能关闭，避免任何异常情况下提示一直挡在底部
-toast.dismiss = () => {
-  try { clearTimeout(toastTimer); toastTimer = null; $('actionStatus').hidden = true; } catch {}
-};
-$('actionStatus').onclick = () => toast.dismiss();
 function checked(result) {
   if (!result || result.ok !== true) throw new Error(result?.error || '操作未完成，请查看日志后重试');
   return result;
@@ -390,9 +381,17 @@ function overallPct(v) {
 function renderTranscribe() {
   const strip = $('transcribeStrip');
   if (!strip) return null;
+  const enabled = state?.settings?.transcribeEnabled !== false;
+  const anyTime = state?.settings?.transcribeAnyTime === true;
+  $('btnTranscribeNow').textContent = anyTime ? '恢复夜间模式' : '立即转写';
+  $('btnTranscribeNow').title = anyTime ? '恢复仅在夜间空闲时转写' : '开启转写并跳过夜间限制，仍等待所有直播和录制结束';
+  $('btnTranscribeEnabled').textContent = enabled ? '关闭转写' : '开启转写';
+  $('btnTranscribeEnabled').setAttribute('aria-pressed', String(enabled));
+  $('btnTranscribeEnabled').title = enabled ? '停止字幕识别并保留队列' : '按所选运行模式启用字幕识别';
   const t = state?.transcribe;
   const run = t?.running;
-  const pendingItems = (t?.items || []).filter(i => i.status === 'queued' || i.status === 'waiting');
+  const pendingItems = (t?.items || []).filter(i => ['queued', 'waiting', 'paused'].includes(i.status));
+  if (!run) strip.querySelector?.('.ts-run-toggle')?.remove();
 
   // 排队任务清单：录制让路期间也能看到排了什么，并可逐个取消
   let pend = typeof strip.querySelector === 'function' ? strip.querySelector('.ts-pending') : null;
@@ -407,15 +406,24 @@ function renderTranscribe() {
       pend.replaceChildren(...pendingItems.map(i => {
         const row = document.createElement('div'); row.className = 'ts-prow';
         const label = document.createElement('span'); label.className = 'ts-plabel';
-        label.textContent = `排队 · ${i.name || i.file || ''} · ${i.stage || '等待转写'}`;
+        label.textContent = `${i.status === 'paused' ? '已暂停' : '排队'} · ${i.name || i.file || ''} · ${i.stage || '等待转写'}`;
         label.title = i.file || '';
+        const toggle = document.createElement('button'); toggle.className = 'mini';
+        toggle.textContent = i.status === 'paused' ? '继续' : '暂停';
+        toggle.title = i.status === 'paused' ? '继续此字幕任务' : '暂停此字幕任务';
+        toggle.onclick = safe(async e => {
+          const resume = i.status === 'paused';
+          const r = await buttonAction(e.currentTarget, (resume ? 'tresume:' : 'tpause:') + i.id,
+            () => window.api[resume ? 'transcribeResume' : 'transcribePause'](i.id), resume ? '继续中…' : '暂停中…');
+          if (r && r.ok === false) throw new Error(r.error || (resume ? '无法继续' : '无法暂停'));
+        }, 'transcribeToggle');
         const btn = document.createElement('button'); btn.className = 'mini'; btn.textContent = '取消';
         btn.title = '从转写队列移除该任务，不影响录像文件';
         btn.onclick = safe(async e => {
           const r = await buttonAction(e.currentTarget, 'tcancel:' + i.id, () => window.api.transcribeCancel(i.id), '取消中…');
           if (r && r.ok === false) throw new Error(r.error || '无法取消');
         }, 'transcribeCancel');
-        row.append(label, btn);
+        row.append(label, toggle, btn);
         return row;
       }));
     }
@@ -428,8 +436,9 @@ function renderTranscribe() {
     if (pendingItems.length) {
       strip.classList.remove('failed');
       strip.hidden = false;
-      $('tsName').textContent = '字幕转写排队';
-      $('tsMeta').textContent = `${pendingItems.length} 个任务等待录制空闲（录制优先）`;
+      const pausedCount = pendingItems.filter(i => i.status === 'paused').length;
+      $('tsName').textContent = !enabled ? '字幕转写已关闭' : pausedCount === pendingItems.length ? '字幕转写已暂停' : '字幕转写排队';
+      $('tsMeta').textContent = `${pendingItems.length} 个任务排队或暂停中 · ${anyTime ? '手动全天模式（等待直播结束）' : '夜间自动模式'}`;
       $('tsMeta').title = '';
       $('tsEta').textContent = '';
       $('tsBar').style.width = '0%';
@@ -461,6 +470,18 @@ function renderTranscribe() {
   $('tsMeta').textContent = (run.stage || '正在识别')
     + (run.total > 0 ? ` · ${run.done || 0}/${run.total} 段` : '')
     + ` · ${pct}%`;
+  let toggle = strip.querySelector?.('.ts-run-toggle');
+  if (!toggle) {
+    toggle = document.createElement('button');
+    toggle.className = 'mini ts-run-toggle';
+    $('tsMeta').after(toggle);
+  }
+  toggle.textContent = '暂停';
+  toggle.title = '暂停当前字幕识别；继续时从头识别此视频';
+  toggle.onclick = safe(async e => {
+    const r = await buttonAction(e.currentTarget, 'tpause:' + run.id, () => window.api.transcribePause(run.id), '暂停中…');
+    if (r && r.ok === false) throw new Error(r.error || '无法暂停');
+  }, 'transcribePause');
   $('tsBar').style.width = pct + '%';
   const track = strip.querySelector?.('.ts-track');
   if (track) track.setAttribute('aria-valuenow', String(pct));
@@ -687,9 +708,6 @@ $('segFast').onclick = safe(() => setAddMode('fast'), 'segFast');
 $('segProfile').onclick = safe(() => setAddMode('profile'), 'segProfile');
 
 // ---- 添加 ----
-// 添加结果提示的清理计时器必须独立，不能借用 toast 的计时器，
-// 否则会把 toast 的自动关闭计时清掉，提示就永远留在屏幕上了。
-let addMsgTimer = null;
 $('btnAdd').onclick = safe(async () => {
   const btn = $('btnAdd');
   if (btn.disabled) return;
@@ -706,8 +724,8 @@ $('btnAdd').onclick = safe(async () => {
       msg.textContent = `已添加 ✓ ${tag}${r.nickname ? ' · ' + r.nickname : ''}`;
       msg.className = 'msg ok';
       $('inpRid').value = ''; $('inpName').value = '';
-      clearTimeout(addMsgTimer);
-      addMsgTimer = setTimeout(() => { if (msg.className === 'msg ok') msg.textContent = ''; }, 4000);
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { if (msg.className === 'msg ok') msg.textContent = ''; }, 4000);
     } else {
       msg.textContent = (r && r.error) || '添加失败'; msg.className = 'msg';
     }
@@ -823,13 +841,13 @@ function openDrawer() {
   $('setPostQuietStart').value=s.postQuietStart||'23:00';
   $('setPostQuietEnd').value=s.postQuietEnd||'08:00';
   $('setNoSleep').checked = !!s.preventSleep;
+  $('setTranscribeEnabled').checked = s.transcribeEnabled !== false;
   $('setAutoTranscribe').checked = !!s.autoTranscribe;
   $('setAsrLanguage').value = s.asrLanguage ?? 'Tianjin';
   $('setTeamHotwords').checked = s.teamHotwords !== false;
   $('setTeamHotwordsLimit').value = s.teamHotwordsLimit ?? 6;
   $('setUpload115').checked = !!s.upload115;
   $('setUpload115Keep').value = s.upload115RetentionDays ?? 7;
-  $('setUpload115Password').value = s.upload115Password || '';
   $('setAutoStart').checked = !!s.autoStart;
   $('setWebhook').value = s.webhookUrl || '';
   backdrop.hidden = false;
@@ -883,13 +901,13 @@ $('btnSaveSettings').onclick = safe(async () => {
       postQuietStart: $('setPostQuietStart').value,
       postQuietEnd: $('setPostQuietEnd').value,
       preventSleep: $('setNoSleep').checked,
+      transcribeEnabled: $('setTranscribeEnabled').checked,
       autoTranscribe: $('setAutoTranscribe').checked,
       asrLanguage: $('setAsrLanguage').value,
       teamHotwords: $('setTeamHotwords').checked,
       teamHotwordsLimit: Math.max(0, Math.min(25, +$('setTeamHotwordsLimit').value || 0)),
       upload115: $('setUpload115').checked,
       upload115RetentionDays: +$('setUpload115Keep').value || 0,
-      upload115Password: $('setUpload115Password').value,
       autoStart: $('setAutoStart').checked,
       webhookUrl: $('setWebhook').value.trim(),
     });
@@ -1072,3 +1090,16 @@ setInterval(safe(async()=>{
   finally{clearTimeout(timer);stateFetching=false;}
 },'stateReconnect'),5000);
 setInterval(safe(() => { renderSmart(); renderPost(); }, 'tick'), 1000);
+
+$('btnTranscribeEnabled').onclick = safe(async e => {
+  const enabled = state?.settings?.transcribeEnabled === false;
+  await buttonAction(e.currentTarget, 'transcribeEnabled', () => window.api.saveSettings({ transcribeEnabled: enabled }),
+    '保存中…', enabled ? '转写已开启，按所选模式等待空闲时运行' : '转写已关闭，任务保留在队列中');
+}, 'transcribeEnabled');
+
+$('btnTranscribeNow').onclick = safe(async e => {
+  const anyTime = state?.settings?.transcribeAnyTime !== true;
+  await buttonAction(e.currentTarget, 'transcribeNow',
+    () => window.api.saveSettings({ transcribeAnyTime: anyTime, ...(anyTime ? { transcribeEnabled: true } : {}) }),
+    '保存中…', anyTime ? '已开启手动全天模式，直播及录制结束后转写；可点击恢复夜间模式' : '已恢复夜间自动模式');
+}, 'transcribeNow');

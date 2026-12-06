@@ -77,7 +77,7 @@ function diagnose({ venvDir } = {}) {
 }
 
 /** ffmpeg 抽取音轨：16kHz / 单声道 / 16-bit PCM，正好是模型输入的规格。 */
-function extractAudio(ffmpegPath, input, output, { onProgress } = {}) {
+function extractAudio(ffmpegPath, input, output, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
     const args = [
       '-hide_banner', '-nostdin', '-y',
@@ -90,6 +90,11 @@ function extractAudio(ffmpegPath, input, output, { onProgress } = {}) {
       output,
     ];
     const child = spawn(ffmpegPath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const abort = () => { try { child.kill('SIGTERM'); } catch {} };
+    if (signal) {
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    }
     let stderr = '';
     child.stderr.on('data', chunk => {
       stderr += chunk.toString();
@@ -99,8 +104,10 @@ function extractAudio(ffmpegPath, input, output, { onProgress } = {}) {
         if (m) onProgress({ stage: 'extract', seconds: +m[1] * 3600 + +m[2] * 60 + +m[3] });
       }
     });
-    child.on('error', reject);
+    child.on('error', error => { if (signal) signal.removeEventListener('abort', abort); reject(error); });
     child.on('close', code => {
+      if (signal) signal.removeEventListener('abort', abort);
+      if (signal?.aborted) return reject(new Error('转写已暂停'));
       if (code === 0) return resolve();
       const tail = stderr.trim().split('\n').slice(-3).join(' ');
       reject(new Error(`抽取音轨失败（ffmpeg 退出码 ${code}）：${tail}`));
@@ -165,7 +172,7 @@ async function transcribeFile(input, options = {}) {
 
   try {
     if (onStage) onStage('extract');
-    await extractAudio(ffmpegPath, input, wav, { onProgress });
+    await extractAudio(ffmpegPath, input, wav, { onProgress, signal });
     const dur = wavDurationSeconds(wav);
     if (dur !== null && dur < 0.5) throw new Error('音频时长过短，无法转写');
 
