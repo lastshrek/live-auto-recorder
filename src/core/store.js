@@ -48,7 +48,7 @@ const DEFAULT = {
     postQuietEnd: '08:00',
     transcribeAnyTime: false, // 手动全天模式，仍须无人直播且无录制收尾
     transcribeEnabled: true, // 转写总开关：关闭时保留队列并暂停执行
-    autoTranscribe: true, // 自动字幕只在夜间且无主播直播/录制/收尾任务时运行
+    autoTranscribe: false, // 默认关闭：实时字幕链路（live-transcribe-daemon）已覆盖成片转写与推送，避免重复排队占满夜间 CPU
     // 转写语种/方言提示。Qwen3-ASR 用英文名，'Tianjin' 即天津话；
     // 空串表示交给模型自动判断。默认天津话：方言若不定向，容易被统一成普通话。
     asrLanguage: 'Tianjin',
