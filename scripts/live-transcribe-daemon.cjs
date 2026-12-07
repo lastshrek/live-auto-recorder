@@ -212,6 +212,12 @@ class LiveJob {
     for (const c of this.children) { try { c.kill('SIGTERM'); } catch {} }
     setTimeout(() => { for (const c of this.children) { try { c.kill('SIGKILL'); } catch {} } }, 3000).unref();
   }
+
+  /** ASR 进程是否还活着（ffmpeg 可能提前读完后退出，只看 python）。 */
+  isAlive() {
+    const asr = this.children[1];
+    return !!asr && asr.exitCode === null && asr.signalCode === null && !asr.killed;
+  }
 }
 
 const jobs = new Map();
@@ -236,6 +242,13 @@ function tick() {
       job = new LiveJob(session, cfg, asrCfg);
       job.start();
       jobs.set(key, job);
+    } else if (!job.isAlive()) {
+      // 子进程意外退出（管道破裂等）：重启管道，--resume 从已有字幕接续
+      log(`检测到转写进程已退出，重启中: ${path.basename(key)}`);
+      job.stop();
+      job.stopping = false;
+      job.resume = true;
+      job.start();
     } else if (session.parts.length !== job.partCount) {
       job.onNewParts(session);
     }
