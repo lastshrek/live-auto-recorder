@@ -271,7 +271,13 @@ function tick() {
         : job.srt.replace('.live.srt', '.live.txt');
       try {
         if (srtToTxt(job.srt, liveTxt)) {
-          log(`已生成摘要用文字稿: ${path.basename(liveTxt)} → 等待摘要服务推送`);
+          // 摘要服务按「同名 .srt」解析时间轴生成时间线。
+          // .live.txt 用了正式命名，必须同时提供同名的 .live.srt，否则时间线全是 00:00:00。
+          const formalSrt = formal ? path.join(job.session.dir, formal + '.live.srt') : null;
+          if (formalSrt && !fs.existsSync(formalSrt)) {
+            fs.copyFileSync(job.srt, formalSrt);
+          }
+          log(`已生成摘要用文字稿+时间轴: ${path.basename(liveTxt)} → 等待摘要服务推送`);
         }
       } catch (e) { log(`生成文字稿失败: ${e.message}`); }
       const tryCleanup = (deadline) => {
@@ -279,6 +285,7 @@ function tick() {
         if (Date.now() - job.session.newest > 2 * 3600 * 1000) {
           try { fs.unlinkSync(job.srt); } catch {}
           try { fs.unlinkSync(liveTxt); } catch {}
+          if (formal) { try { fs.unlinkSync(path.join(job.session.dir, formal + '.live.srt')); } catch {} }
           try { fs.unlinkSync(job.concatList); } catch {}
           return;
         }
