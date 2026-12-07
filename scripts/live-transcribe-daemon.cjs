@@ -157,7 +157,7 @@ class LiveJob {
     const asrArgs = [SCRIPT,
       '--model-dir', this.asr.modelDir, '--vad-model', this.asr.vadModel,
       '--srt', this.srt, '--threads', String(THREADS), '--max-speech', '10'];
-    if (this.resume) asrArgs.push('--resume');
+    if (this.needResume) asrArgs.push('--resume');
     if (this.cfg.asrLanguage) asrArgs.push('--language', this.cfg.asrLanguage);
     // 实时字幕不传热词：Qwen3-ASR 会把长热词列表本身吐成文字（实测）。
 
@@ -191,7 +191,7 @@ class LiveJob {
     this.stop();
     this.stopping = false;
     this.session = session;
-    this.resume = true;   // 下一轮 start 会用 --resume 接续已有字幕
+    this.needResume = true;   // 下一轮 start 会用 --resume 接续已有字幕
     this.start();
   }
 
@@ -247,7 +247,7 @@ function tick() {
       log(`检测到转写进程已退出，重启中: ${path.basename(key)}`);
       job.stop();
       job.stopping = false;
-      job.resume = true;
+      job.needResume = true;
       job.start();
     } else if (session.parts.length !== job.partCount) {
       job.onNewParts(session);
