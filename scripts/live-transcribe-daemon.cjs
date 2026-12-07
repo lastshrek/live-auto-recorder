@@ -210,8 +210,12 @@ class LiveJob {
   }
   stop() {
     this.stopping = true;
-    for (const c of this.children) { try { c.kill('SIGTERM'); } catch {} }
-    setTimeout(() => { for (const c of this.children) { try { c.kill('SIGKILL'); } catch {} } }, 3000).unref();
+    // 捕获当前子进程的局部快照：延时强杀只针对这一批旧进程。
+    // 否则重启后 start() 替换了 this.children，3 秒前的 setTimeout 会杀掉新进程，
+    // 形成「启动→3秒被杀→检测死亡→重启」的死循环。
+    const old = this.children;
+    for (const c of old) { try { c.kill('SIGTERM'); } catch {} }
+    setTimeout(() => { for (const c of old) { try { c.kill('SIGKILL'); } catch {} } }, 3000).unref();
   }
 
   /** ASR 进程是否还活着（ffmpeg 可能提前读完后退出，只看 python）。 */
