@@ -137,7 +137,8 @@ class LiveJob {
     this.session = session;
     this.key = session.key;
     this.srt = path.join(session.dir, session.base + '.live.srt');
-    this.concatList = path.join(session.dir, session.base + '.live.concat.txt');
+    // 后缀不带 .txt，避免摘要服务扫描 .txt 时把 concat 清单误当字幕
+    this.concatList = path.join(session.dir, session.base + '.live.concat');
     this.cfg = cfg;
     this.asr = asr;
     this.children = [];
