@@ -102,6 +102,18 @@ def build_recognizer(args):
     )
 
 
+def echoes_hotwords(text, hotwords):
+    """Detect an ordered run of prompt terms before retrying without hints."""
+    normalized = lambda value: "".join(c.casefold() for c in value if c.isalnum())
+    words = [normalized(word) for word in hotwords.split(",")]
+    words = [word for word in words if len(word) >= 2]
+    output = normalized(text)
+    return any(
+        "".join(words[i:i + 4]) in output and len(set(words[i:i + 4])) == 4
+        for i in range(len(words) - 3)
+    )
+
+
 def split_with_vad(vad, samples):
     """把整段音频按 VAD 切成语音段，返回 [(start_sample, samples), ...]。
 
@@ -242,13 +254,24 @@ def main():
     # 最后一段必定补发一条 100%，避免长音频刷屏或进度停在 99%。
     asr_total = len(segments)
     next_report = time.time() + 1.0
-    for seg_index, (start_sample, seg_samples) in enumerate(segments, 1):
-        stream = recognizer.create_stream()
+    unbiased = None
+
+    def decode(engine, seg_samples):
+        stream = engine.create_stream()
         if language_ok:
             stream.set_option("language", args.language)
         stream.accept_waveform(sr, seg_samples)
-        recognizer.decode_stream(stream)
-        text = (stream.result.text or "").strip()
+        engine.decode_stream(stream)
+        return (stream.result.text or "").strip()
+
+    for seg_index, (start_sample, seg_samples) in enumerate(segments, 1):
+        text = decode(unbiased or recognizer, seg_samples)
+        if unbiased is None and args.hotwords and echoes_hotwords(text, args.hotwords):
+            # Release the first recognizer before loading the same model again.
+            recognizer = None
+            args.hotwords = ""
+            unbiased = build_recognizer(args)
+            text = decode(unbiased, seg_samples)
         now = time.time()
         if now >= next_report or seg_index == asr_total:
             print(f"LR_PROGRESS {seg_index}/{asr_total}", file=sys.stderr, flush=True)

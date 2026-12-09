@@ -20,6 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn, spawnSync } = require('node:child_process');
+const ledger = require('../src/core/pipeline-ledger.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const OUT_DIR = '/Volumes/DATA/抖音录制';
@@ -269,34 +270,50 @@ function tick() {
       const liveTxt = formal
         ? path.join(job.session.dir, formal + '.live.txt')
         : job.srt.replace('.live.srt', '.live.txt');
+      const formalSrt = formal ? path.join(job.session.dir, formal + '.live.srt') : null;
       try {
         if (srtToTxt(job.srt, liveTxt)) {
           // 摘要服务按「同名 .srt」解析时间轴生成时间线。
-          // .live.txt 用了正式命名，必须同时提供同名的 .live.srt，否则时间线全是 00:00:00。
-          const formalSrt = formal ? path.join(job.session.dir, formal + '.live.srt') : null;
-          if (formalSrt && !fs.existsSync(formalSrt)) {
-            fs.copyFileSync(job.srt, formalSrt);
-          }
-          log(`已生成摘要用文字稿+时间轴: ${path.basename(liveTxt)} → 等待摘要服务推送`);
+          const srtReady = formalSrt ? (fs.copyFileSync(job.srt, formalSrt), true) : false;
+          // 登记账本：摘要服务据此接手；清理必须等 status=pushed。
+          ledger.upsert(liveTxt, {
+            status: 'pending-summary',
+            txt: liveTxt,
+            srt: formalSrt || job.srt,
+            video: path.join(job.session.dir, formal ? formal + '.mp4' : job.session.base + '.mp4'),
+            dir: job.session.dir,
+            createdAt: Date.now(),
+            lastError: '',
+          });
+          log(`已生成文字稿+时间轴并登记账本: ${path.basename(liveTxt)} (srt=${srtReady}) → 等待摘要服务`);
         }
-      } catch (e) { log(`生成文字稿失败: ${e.message}`); }
+      } catch (e) {
+        log(`生成文字稿失败: ${e.message}`);
+        ledger.upsert(liveTxt, { status: 'failed-transcribe', lastError: e.message, lastAttempt: Date.now() });
+      }
+      // 清理：只有收到推送成功回执（账本 status=pushed）才删临时文件。
+      // 否则一直保留并每分钟重试，避免静默漏推导致文字稿丢失。
       const tryCleanup = (deadline) => {
-        // 正式 srt 在 App 收尾后生成，命名与实时不同；只需删掉自己的临时文件
-        if (Date.now() - job.session.newest > 2 * 3600 * 1000) {
+        const rec = ledger.get(liveTxt);
+        if (rec && rec.status === 'pushed') {
           try { fs.unlinkSync(job.srt); } catch {}
           try { fs.unlinkSync(liveTxt); } catch {}
-          if (formal) { try { fs.unlinkSync(path.join(job.session.dir, formal + '.live.srt')); } catch {} }
+          if (formalSrt) { try { fs.unlinkSync(formalSrt); } catch {} }
           try { fs.unlinkSync(job.concatList); } catch {}
+          ledger.remove(liveTxt);
+          log(`推送已确认，清理临时文件: ${path.basename(liveTxt)}`);
           return;
         }
         if (Date.now() < deadline) setTimeout(() => tryCleanup(deadline), 60000).unref();
+        else log(`警告：超时仍未收到推送回执，保留临时文件: ${path.basename(liveTxt)}`);
       };
-      tryCleanup(Date.now() + 2 * 3600 * 1000);
+      tryCleanup(Date.now() + 12 * 3600 * 1000);
     }
   }
   fs.writeFileSync(STATE, JSON.stringify({
     updatedAt: Date.now(),
     userBusy: busy,
+    pipeline: ledger.summary(),
     running: [...jobs.values()].map(j => ({
       session: path.basename(j.key), srt: j.srt, paused: j.paused,
       parts: j.partCount, segFile: fs.existsSync(j.srt),
