@@ -318,14 +318,55 @@ A：备份已改成每小时第 5 分钟触发；任务计划程序还要勾选�
 
 ---
 
-## 9. 需要我提前做的工作
+## 9. 已提供的一键脚本（无需手动改代码）
 
-在 Windows 上动手前，建议我先在仓库里完成这些 Windows 适配（改完你直接 clone）：
+仓库已完成全部 Windows 适配，直接 clone 即可用：
 
-1. `pipeline-ledger.cjs`：数据目录跨平台（`process.platform === 'win32' ? %APPDATA% : ~/Library/Application Support`）
-2. `live-transcribe-daemon.cjs`：去 `nice`/`SIGSTOP`/`ioreg`，路径从 config 读，python 用 `Scripts/python.exe`
-3. `backup-p115.py`：状态文件/cookie 路径跨平台
-4. `hourly-report.cjs`：路径与命令跨平台（如果还要小时汇报）
-5. 新增 `Windows` 版服务安装脚本（nssm 或 schtasks 一键注册三个服务）
+- `src/core/pipeline-ledger.cjs`：数据目录跨平台（Windows → `%USERPROFILE%\live-auto-recorder` 或 `%APPDATA%\直播自动录制`，支持 `LR_ROOT`）
+- `scripts/live-transcribe-daemon.cjs`：去掉 `nice`/`SIGSTOP`/`ioreg` 的 Windows 分支，路径从 config 读，python 用 `Scripts/python.exe`
+- `scripts/backup-p115.py`：状态文件/cookie/录像目录跨平台，录像根目录从 config 的 `outputDir` 读
 
-做完这些，Windows 上只需：clone → 一键装 App → 配 config → 一键注册服务 → 验收。
+### 一键注册三个后台服务
+
+```powershell
+# 管理员 PowerShell
+.\install-services-windows.ps1
+```
+
+脚本自动完成：下载 nssm → clone 摘要服务（若没有）→ 注册两个常驻服务（实时转写、摘要）→ 注册 115 备份定时任务（每小时第 5 分钟）→ 验收打印状态。
+
+远程一键执行：
+
+```powershell
+irm https://raw.githubusercontent.com/lastshrek/live-auto-recorder/master/install-services-windows.ps1 | iex
+```
+
+卸载：
+
+```powershell
+.\uninstall-services-windows.ps1
+```
+
+### 最终 Windows 部署流程（精简）
+
+```powershell
+# 1. 装 App（零环境）
+irm https://raw.githubusercontent.com/lastshrek/live-auto-recorder/master/install.ps1 | iex
+
+# 2. 改 config.json：outputDir 设绝对路径，autoTranscribe=false
+
+# 3. 装 ASR 环境
+cd $env:USERPROFILE\live-auto-recorder
+npm run transcribe:setup
+
+# 4. 装 115 备份环境 + 写 cookie
+python -m venv C:\p115venv
+C:\p115venv\Scripts\pip install p115client
+
+# 5. 一键注册三个后台服务（管理员）
+.\install-services-windows.ps1
+
+# 6. 按第 7 节 10 项清单验收
+```
+
+注意：第 5 步要求摘要服务的 `config.json` 里 `watchDirs`/`codexPath`/pushplus token 已按你的环境配好；脚本在缺失时会从 `config.example.json` 生成一份并提示你修改。
