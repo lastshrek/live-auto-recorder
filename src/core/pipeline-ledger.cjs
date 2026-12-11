@@ -14,7 +14,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-const LEDGER = path.join(os.homedir(), 'Library/Application Support/直播自动录制/pipeline-tasks.json');
+// 数据目录与录制 App 保持一致（见 src/util/app-paths.js）：
+//   Windows → %USERPROFILE%\live-auto-recorder（便携布局，与安装目录一致）
+//   macOS   → ~/Library/Application Support/直播自动录制
+// 可用 LR_ROOT 显式覆盖。
+function dataRoot() {
+  if (process.env.LR_ROOT) return path.resolve(process.env.LR_ROOT);
+  if (process.platform === 'win32') {
+    const portable = path.join(os.homedir(), 'live-auto-recorder');
+    if (fs.existsSync(portable)) return portable;
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), '直播自动录制');
+  }
+  return path.join(os.homedir(), 'Library/Application Support/直播自动录制');
+}
+
+const LEDGER = path.join(dataRoot(), 'pipeline-tasks.json');
 const LOCK = LEDGER + '.lock';
 const STAGES = ['pending-transcribe', 'pending-summary', 'pending-push', 'pushed'];
 

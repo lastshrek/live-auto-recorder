@@ -23,12 +23,33 @@ const { spawn, spawnSync } = require('node:child_process');
 const ledger = require('../src/core/pipeline-ledger.cjs');
 
 const ROOT = path.join(__dirname, '..');
-const OUT_DIR = '/Volumes/DATA/抖音录制';
-const CONFIG = path.join(os.homedir(), 'Library/Application Support/直播自动录制/config.json');
+const IS_WIN = process.platform === 'win32';
+// 数据目录与 App 一致，可用 LR_ROOT 覆盖
+function dataRoot() {
+  if (process.env.LR_ROOT) return path.resolve(process.env.LR_ROOT);
+  if (IS_WIN) {
+    const portable = path.join(os.homedir(), 'live-auto-recorder');
+    if (fs.existsSync(portable)) return portable;
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), '直播自动录制');
+  }
+  return path.join(os.homedir(), 'Library/Application Support/直播自动录制');
+}
+const DATA = dataRoot();
+const CONFIG = path.join(DATA, 'config.json');
 const ASR_CONFIG = path.join(ROOT, 'runtime/asr/config.json');
 const SCRIPT = path.join(ROOT, 'src/transcribe/live_asr.py');
 const STATE = path.join(ROOT, 'runtime/live-transcribe-state.json');
-const LOG = path.join(os.homedir(), 'Library/Logs/live-recorder-live-asr.log');
+const LOG = IS_WIN
+  ? path.join(DATA, 'logs', 'live-recorder-live-asr.log')
+  : path.join(os.homedir(), 'Library/Logs/live-recorder-live-asr.log');
+// 录像根目录从 config.outputDir 读（相对路径按数据目录解析），回退到平台默认值
+function resolveOutDir() {
+  const cfg = readJson(CONFIG, {}).settings || {};
+  const raw = cfg.outputDir;
+  if (!raw) return IS_WIN ? path.join(DATA, 'recordings') : '/Volumes/DATA/抖音录制';
+  return path.isAbsolute(raw) ? raw : path.resolve(DATA, raw);
+}
+let OUT_DIR = resolveOutDir();
 
 const POLL_MS = 8000;
 const STABLE_SEC = 60;      // 所有分片多久没增长算下播
@@ -37,7 +58,14 @@ const NICE = 15;
 const THREADS = 1;
 
 function log(msg) {
-  process.stdout.write(`[${new Date().toISOString()}] ${msg}\n`);
+  const line = `[${new Date().toISOString()}] ${msg}\n`;
+  if (IS_WIN) {
+    try {
+      fs.mkdirSync(path.dirname(LOG), { recursive: true });
+      fs.appendFileSync(LOG, line);
+    } catch {}
+  }
+  process.stdout.write(line);
 }
 
 function readJson(p, fallback) {
@@ -45,6 +73,7 @@ function readJson(p, fallback) {
 }
 
 function userBusy() {
+  // Windows 上暂无可靠的空闲检测；返回 false 表示不暂停（1 线程占用很小，无需暂停）
   if (process.platform !== 'darwin') return false;
   try {
     const r = spawnSync('ioreg', ['-c', 'IOHIDSystem'], { encoding: 'utf8', timeout: 5000 });
@@ -151,7 +180,9 @@ class LiveJob {
   start() {
     const ffmpeg = require('ffmpeg-static');
     const py = this.asr.python;
-    const niceArgs = ['-n', String(NICE)];
+    // Windows 没有 nice 命令，直接启动；1 线程占用很小足够温和
+    const niceArgs = IS_WIN ? [] : ['-n', String(NICE)];
+    const launcher = IS_WIN ? null : 'nice';
     buildConcatList(this.session, this.concatList);
     const ffArgs = ['-v', 'error', '-nostdin', '-rw_timeout', '3000000',
       '-f', 'concat', '-safe', '0', '-i', this.concatList,
@@ -163,8 +194,12 @@ class LiveJob {
     if (this.cfg.asrLanguage) asrArgs.push('--language', this.cfg.asrLanguage);
     // 实时字幕不传热词：Qwen3-ASR 会把长热词列表本身吐成文字（实测）。
 
-    const ff = spawn('nice', [...niceArgs, ffmpeg, ...ffArgs], { stdio: ['ignore', 'pipe', 'pipe'] });
-    const asr = spawn('nice', [...niceArgs, py, ...asrArgs], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const ff = launcher
+      ? spawn(launcher, [...niceArgs, ffmpeg, ...ffArgs], { stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(ffmpeg, ffArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const asr = launcher
+      ? spawn(launcher, [...niceArgs, py, ...asrArgs], { stdio: ['pipe', 'pipe', 'pipe'] })
+      : spawn(py, asrArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
     // EPIPE 保护：任一端退出时，另一端写入会抛错，必须捕获，否则整个守护进程崩溃。
     ff.stdout.on('error', () => {});
     asr.stdin.on('error', () => {});
@@ -184,7 +219,7 @@ class LiveJob {
     });
     this.children = [ff, asr];
     this.partCount = this.session.parts.length;
-    log(`启动边录边转写: ${path.basename(this.key)} (${this.partCount}分片) → ${path.basename(this.srt)} (nice ${NICE}, ${THREADS}线程)`);
+    log(`启动边录边转写: ${path.basename(this.key)} (${this.partCount}分片) → ${path.basename(this.srt)} (${IS_WIN ? 'win32' : 'nice ' + NICE}, ${THREADS}线程)`);
   }
 
   /** 出现新分片时，重启整条管道：Python 用 --resume 从已有 srt 接续，不重复写字幕。 */
@@ -198,13 +233,13 @@ class LiveJob {
   }
 
   pause() {
-    if (this.paused) return;
+    if (this.paused || IS_WIN) return; // Windows 无 SIGSTOP，且 1 线程占用很小无需暂停
     this.paused = true;
     for (const c of this.children) { try { c.kill('SIGSTOP'); } catch {} }
     log('用户在工作，暂停实时转写: ' + path.basename(this.key));
   }
   resume() {
-    if (!this.paused) return;
+    if (!this.paused || IS_WIN) return;
     this.paused = false;
     for (const c of this.children) { try { c.kill('SIGCONT'); } catch {} }
     log('用户已离开，恢复实时转写: ' + path.basename(this.key));
@@ -231,11 +266,14 @@ let cfg = {}, asrCfg = {};
 
 function tick() {
   cfg = readJson(CONFIG, {}).settings || {};
+  OUT_DIR = resolveOutDir(); // 配置热更新（改了 outputDir 不用重启守护）
   if (!asrCfg.python) {
     const a = readJson(ASR_CONFIG, {});
-    const py = path.join(ROOT, 'runtime/asr/venv/bin/python3');
+    const py = IS_WIN
+      ? path.join(ROOT, 'runtime/asr/venv/Scripts/python.exe')
+      : path.join(ROOT, 'runtime/asr/venv/bin/python3');
     asrCfg = {
-      python: fs.existsSync(py) ? py : (a.python || 'python3'),
+      python: fs.existsSync(py) ? py : (a.python || (IS_WIN ? 'python' : 'python3')),
       modelDir: a.modelDir || path.join(ROOT, 'runtime/asr/models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25'),
       vadModel: a.vadModel || path.join(ROOT, 'runtime/asr/models/silero_vad.onnx'),
     };

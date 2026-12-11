@@ -24,10 +24,20 @@ for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY"
 
 from p115client import P115Client
 
-STATE_DEFAULT = os.path.expanduser(
-    "~/Library/Application Support/直播自动录制/upload-state.json"
-)
-COOKIE_DEFAULT = os.path.expanduser("~/.config/115/backup-cookie.txt")
+def data_dir():
+    """与录制 App 一致的数据目录，可用 LR_ROOT 覆盖。"""
+    override = os.environ.get("LR_ROOT")
+    if override:
+        return os.path.abspath(override)
+    if os.name == "nt":
+        portable = os.path.join(os.path.expanduser("~"), "live-auto-recorder")
+        if os.path.isdir(portable):
+            return portable
+        return os.path.join(os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming"), "直播自动录制")
+    return os.path.expanduser("~/Library/Application Support/直播自动录制")
+
+STATE_DEFAULT = os.path.join(data_dir(), "upload-state.json")
+COOKIE_DEFAULT = os.path.join(os.path.expanduser("~"), ".config", "115", "backup-cookie.txt")
 FILE_SUFFIXES = (".mp4", ".srt", ".txt", ".md")
 
 
@@ -95,9 +105,23 @@ def collect(root):
     return sorted(out, key=lambda x: -x["mtime"])
 
 
+def default_dir():
+    """录像根目录：优先 config.json 的 outputDir（相对路径按数据目录解析）。"""
+    try:
+        import json
+        cfg = json.loads((Path(data_dir()) / "config.json").read_text(encoding="utf-8"))
+        raw = (cfg.get("settings") or {}).get("outputDir") or ""
+        if raw:
+            p = Path(raw)
+            return str(p if p.is_absolute() else Path(data_dir()) / p)
+    except Exception:
+        pass
+    return "D:\\抖音录制" if os.name == "nt" else "/Volumes/DATA/抖音录制"
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dir", default="/Volumes/DATA/抖音录制")
+    ap.add_argument("--dir", default=default_dir())
     ap.add_argument("--root", default="直播录制备份")
     ap.add_argument("--state", default=STATE_DEFAULT)
     ap.add_argument("--cookie", default=COOKIE_DEFAULT)
