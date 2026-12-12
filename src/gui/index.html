@@ -10,9 +10,9 @@
   <div id="actionStatus" class="action-status" role="status" aria-live="polite" hidden></div>
   <header>
     <div class="brand">
-      <span class="dot"></span>
+      <span class="dot" aria-hidden="true"></span>
       <h1>直播自动录制</h1>
-      <span id="postBadge" class="post-badge">后处理空闲 ▸</span>
+      <span id="postBadge" class="post-badge" role="button" tabindex="0">后处理空闲 ▸</span>
     </div>
     <div class="header-actions">
       <span id="diskInfo" class="disk"></span>
@@ -25,83 +25,132 @@
   </header>
 
   <div id="layoutWorkspace" class="layout-workspace">
-  <div id="postPanel" class="post-strip" hidden>
-    <div class="layout-head"><strong>后处理</strong><div id="postUpdated" class="sub" role="status"></div><button id="layoutReset" class="mini">恢复默认布局</button><button id="postCollapse" class="mini">收起</button></div>
-    <div id="transcribeStrip" class="ts-strip" hidden>
-      <div class="ts-line"><strong id="tsName">字幕转写</strong><span id="tsMeta" class="sub"></span><span id="tsEta" class="sub ts-eta"></span></div>
-      <div class="ts-track" role="progressbar" aria-label="字幕转写进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="tsBar" class="ts-fill"></div></div>
+    <div id="postPanel" class="post-strip" hidden>
+      <div class="layout-head">
+        <strong>后处理队列</strong>
+        <div id="postUpdated" class="sub" role="status"></div>
+        <button id="layoutReset" class="mini ghost">恢复默认布局</button>
+        <button id="postCollapse" class="mini ghost">收起</button>
+      </div>
+      <div id="transcribeStrip" class="ts-strip" hidden>
+        <div class="ts-line">
+          <strong id="tsName">字幕转写</strong>
+          <span id="tsMeta" class="sub"></span>
+          <span id="tsEta" class="sub ts-eta"></span>
+        </div>
+        <div class="ts-track" role="progressbar" aria-label="字幕转写进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="tsBar" class="ts-fill"></div>
+        </div>
+      </div>
+      <div class="post-scroll">
+        <div id="postItems" class="post-items"></div>
+        <div id="postEmpty" class="sub post-empty">暂无任务（录制结束后自动收尾）</div>
+      </div>
     </div>
-    <div class="post-scroll">
-    <div id="postItems" class="post-items"></div>
-    <div id="postEmpty" class="sub" style="padding:2px 0">暂无任务（录制结束后自动收尾）</div>
-    </div>
-  </div>
-  <div id="postSplit" class="layout-split" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整后处理区域高度" title="拖动调整后处理区域高度，也可使用方向键" hidden></div>
+    <div id="postSplit" class="layout-split" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整后处理区域高度" title="拖动调整后处理区域高度，也可使用方向键" hidden></div>
 
-  <section class="addbar">
-    <div class="seg" id="addModeSeg" title="监测模式">
-      <button id="segFast" class="on">⚡ 秒级发现</button>
-      <button id="segProfile">👤 主页监控</button>
-    </div>
-    <input id="inpRid" placeholder="直播间链接 / 房间号（在播秒级触发录制）" />
-    <input id="inpName" placeholder="备注(留空=主播名)" />
-    <button id="btnAdd">+ 添加监控</button>
-    <button id="btnBatch" class="ghost">批量</button>
-    <button id="btnExport" class="ghost">导出</button>
-    <button id="btnLogin" class="ghost">扫码登录</button>
-    <span id="addMsg" class="msg"></span>
-  </section>
+    <section class="addbar">
+      <div class="seg" id="addModeSeg" title="监测模式">
+        <button id="segFast" class="on">⚡ 秒级发现</button>
+        <button id="segProfile">👤 主页监控</button>
+      </div>
+      <input id="inpRid" placeholder="直播间链接 / 房间号（在播秒级触发录制）" />
+      <input id="inpName" placeholder="备注（留空=主播名）" />
+      <button id="btnAdd" class="primary">+ 添加监控</button>
+      <div class="addbar-tools">
+        <button id="btnBatch" class="ghost">批量</button>
+        <button id="btnExport" class="ghost">导出</button>
+        <button id="btnLogin" class="ghost">扫码登录</button>
+      </div>
+      <span id="addMsg" class="msg"></span>
+    </section>
 
-  <main>
-    <div class="list-toolbar">
-      <h2>主播监控 <span id="listTotals" class="sub"></span></h2>
-      <input id="listSearch" aria-label="搜索主播、房间号或标题" placeholder="搜索主播、房间号或标题" />
-      <select id="listStatus" aria-label="按状态筛选"><option value="all">全部状态</option><option value="recording">录制中</option><option value="profile">主页监控</option><option value="warning">需要留意</option><option value="offline">离线</option></select>
-      <button id="monitorCollapse" class="mini" aria-expanded="true">收起区域</button>
-    </div>
-    <table id="tbl">
-      <thead>
-        <tr>
-          <th>主播</th><th>房间号</th><th>状态</th><th>直播标题</th>
-          <th>已录</th><th>文件</th><th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="tbody"></tbody>
-    </table>
-    <div id="empty" class="empty" hidden>
-      <p>还没有监控任何主播</p>
-      <p class="hint">在上方输入直播间链接或房间号, 开播后会自动录制原画</p>
-    </div>
-  </main>
-  <div id="historySplit" class="layout-split" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整历史录制区域高度" title="拖动调整历史录制区域高度，也可使用方向键"></div>
-  <section id="historyPanel" class="history">
-    <div class="history-head">
-      <h3>历史录制 <span id="historyCount" class="sub"></span></h3>
-      <button id="btnClearHistory" class="mini ghost" hidden>清空</button>
-      <button id="historyCollapse" class="mini" aria-expanded="true">收起区域</button>
-    </div>
-    <table>
-      <thead>
-        <tr><th>时间</th><th>主播</th><th>标题</th><th>时长</th><th>文件</th><th>转录</th><th>推送</th><th>备份</th></tr>
-      </thead>
-      <tbody id="historyBody"></tbody>
-    </table>
-    <div id="historyEmpty" class="empty small" hidden>还没有录过场次</div>
-  </section>
+    <main>
+      <div class="list-toolbar">
+        <h2>主播监控 <span id="listTotals" class="sub"></span></h2>
+        <div class="toolbar-controls">
+          <input id="listSearch" aria-label="搜索主播、房间号或标题" placeholder="搜索主播、房间号或标题…" />
+          <select id="listStatus" aria-label="按状态筛选">
+            <option value="all">全部状态</option>
+            <option value="recording">录制中</option>
+            <option value="profile">主页监控</option>
+            <option value="warning">需要留意</option>
+            <option value="offline">离线</option>
+          </select>
+          <button id="monitorCollapse" class="mini ghost" aria-expanded="true">收起区域</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="tbl">
+          <colgroup>
+            <col class="col-name" />
+            <col class="col-rid" />
+            <col class="col-state" />
+            <col class="col-title" />
+            <col class="col-dur" />
+            <col class="col-size" />
+            <col class="col-ops" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>主播</th><th>房间号</th><th>状态</th><th>直播标题</th>
+              <th>已录</th><th>文件</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <div id="empty" class="empty" hidden>
+        <p>还没有监控任何主播</p>
+        <p class="hint">在上方输入直播间链接或房间号，开播后会自动录制原画</p>
+      </div>
+    </main>
+
+    <div id="historySplit" class="layout-split" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整历史录制区域高度" title="拖动调整历史录制区域高度，也可使用方向键"></div>
+
+    <section id="historyPanel" class="history">
+      <div class="history-head">
+        <h3>历史录制 <span id="historyCount" class="sub"></span></h3>
+        <div class="history-actions">
+          <button id="btnClearHistory" class="mini ghost" hidden>清空</button>
+          <button id="historyCollapse" class="mini ghost" aria-expanded="true">收起区域</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="history-table">
+          <colgroup>
+            <col class="hcol-time" />
+            <col class="hcol-name" />
+            <col class="hcol-title" />
+            <col class="hcol-dur" />
+            <col class="hcol-files" />
+            <col class="hcol-trans" />
+            <col class="hcol-push" />
+            <col class="hcol-backup" />
+          </colgroup>
+          <thead>
+            <tr><th>时间</th><th>主播</th><th>标题</th><th>时长</th><th>文件</th><th>转录</th><th>推送</th><th>备份</th></tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+      <div id="historyEmpty" class="empty small" hidden>还没有录过场次</div>
+    </section>
   </div>
 
   <div id="logPanel" class="log-panel" hidden>
     <div class="log-head">
-      <h3>运行日志（最近200行，3秒刷新）</h3>
+      <h3>运行日志（最近 200 行，3 秒刷新）</h3>
       <button id="btnCloseLog" class="mini ghost">收起</button>
     </div>
     <pre id="logBox"></pre>
   </div>
 
   <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
-  <div id="batchModal" class="drawer" style="width:520px" hidden>
+
+  <div id="batchModal" class="drawer drawer-wide" hidden>
     <h2>批量导入</h2>
-    <p class="hint">每行一个：链接或房间号，可用空格加备注。支持主页链接（离线主播自动转主页监控）。单次最多100个。</p>
+    <p class="hint">每行一个：链接或房间号，可用空格加备注。支持主页链接（离线主播自动转主页监控）。单次最多 100 个。</p>
     <textarea id="batchText" rows="10" placeholder="https://live.douyin.com/123456789012 主播A&#10;https://www.douyin.com/user/MS4wLjA... 主播B&#10;623456789"></textarea>
     <div id="batchResult" class="msg" style="white-space:pre-wrap"></div>
     <div class="drawer-actions">
@@ -109,87 +158,95 @@
       <button id="btnBatchClose" class="ghost">关闭</button>
     </div>
   </div>
+
   <div id="settingsPanel" class="drawer">
     <h2>设置</h2>
     <div class="settings-body">
-    <label>轮询间隔 <input id="setPoll" type="number" min="1" max="10" /> 秒（越小开播发现越快, 建议 2-3）</label>
-    <label>最大同时录制数 <input id="setMax" type="number" min="1" max="20" /></label>
-    <label>录制画质 <select id="setQuality">
-      <option value="lowest">最低画质(最省空间)</option>
-      <option value="highest">最高画质(原画)</option>
-      <option value="FULL_HD1">原画档</option>
-      <option value="HD1">蓝光</option>
-      <option value="SD1">超清</option>
-      <option value="SD2">高清</option>
-    </select>（指定档不存在时自动向下回落）</label>
-    <label>保存路径
-      <span class="dir-row">
-        <input id="setOutDir" type="text" placeholder="recordings = 默认数据目录(可填绝对路径)" />
-        <button id="btnPickOutDir" type="button" class="ghost" title="选择文件夹">浏览…</button>
-      </span>
-      <span id="setOutDirHint" class="dir-hint"></span>
-    </label>
-    <label>磁盘最低剩余 <input id="setDisk" type="number" min="0" max="500" /> GB（低于即停止录制）</label>
-    <label>定时分段 <input id="setSeg" type="text" placeholder="90 = 分钟; 500MB = 按大小; 0 = 不分段" /></label>
-    <label>最小处理文件 <input id="setMinSize" type="number" min="0" max="100000" /> MB（小于此的分片跳过转封装, 过滤断流残片, 0=不过滤）</label>
-    <label>同时处理场数 <select id="setPostConc">
-      <option value="1">1 (串行, 最稳)</option>
-      <option value="2">2 (同时处理两场)</option>
-      <option value="3">3</option>
-      <option value="4">4</option>
-    </select>（多场同时收尾可加快排队; 电脑负载高时调回 1）</label>
-    <label>录像保留 <input id="setKeep" type="number" min="0" max="3650" /> 天（0=永久保留）</label>
-    <label class="check"><input id="setMerge" type="checkbox" /> 多段自动拼接为单文件（断流重连/定时分段的分片最终拼回一个视频）</label>
-    <label class="check"><input id="setPostQuiet" type="checkbox" /> 启用后处理与字幕夜间时段</label>
-    <label>每天静音开始 <input id="setPostQuietStart" type="time" step="60" /></label>
-    <label>每天静音结束 <input id="setPostQuietEnd" type="time" step="60" /></label>
-    <p class="hint">按电脑本地时间，可跨午夜。后处理任务在时段内排队；自动字幕仅在此时段且所有主播均下播、没有录制或收尾任务时运行，开播或时段结束会暂停并稍后续做。</p>
-    <label class="check"><input id="setNoSleep" type="checkbox" /> 录制期间阻止系统休眠</label>
-    <label class="check"><input id="setTranscribeEnabled" type="checkbox" /> 启用字幕转写（总开关）</label>
-    <p class="hint">关闭会停止当前识别并保留任务；打开后遵守所选运行模式；“立即转写”可跳过夜间限制，仍等待所有主播下播后运行。已中断的视频会从头识别。人工暂停的任务需单独点击继续。</p>
-    <label class="check"><input id="setAutoTranscribe" type="checkbox" /> 录完自动加入字幕队列（本地离线，占 CPU）</label>
-    <label>转写字幕方言
-      <select id="setAsrLanguage">
-        <option value="Tianjin">天津话（默认）</option>
-        <option value="">自动识别</option>
-        <option value="Chinese">普通话</option>
-        <option value="Dongbei">东北话</option>
-        <option value="Sichuan">四川话</option>
-        <option value="Henan">河南话</option>
-        <option value="Shandong">山东话</option>
-        <option value="Shaanxi">陕西话</option>
-        <option value="Shanxi">山西话</option>
-        <option value="Hebei">河北话</option>
-        <option value="Anhui">安徽话</option>
-        <option value="Hubei">湖北话</option>
-        <option value="Hunan">湖南话</option>
-        <option value="Jiangxi">江西话</option>
-        <option value="Zhejiang">浙江话</option>
-        <option value="Yunnan">云南话</option>
-        <option value="Guizhou">贵州话</option>
-        <option value="Gansu">甘肃话</option>
-        <option value="Ningxia">宁夏话</option>
-        <option value="Fujian">福建话</option>
-        <option value="Cantonese (Guangdong accent)">粤语（广东）</option>
-        <option value="Cantonese (Hong Kong accent)">粤语（香港）</option>
-        <option value="Wu language">吴语</option>
-        <option value="Minnan language">闽南语</option>
-        <option value="English">英语</option>
-      </select>
-    </label>
-    <p class="hint">指定方言能避免口音被"洗"成普通话、保留原词。默认天津话；其他地区或多种方言混杂时改选对应方言或"自动识别"。</p>
-    <label class="check"><input id="setTeamHotwords" type="checkbox" /> 启用天津津门虎球队热词</label>
-    <label>球队热词数量（0=关闭，最多 25）
-      <input id="setTeamHotwordsLimit" type="number" min="0" max="25" step="1" />
-    </label>
-    <p class="hint">默认只取 6 个最易识别错的外援/专名（基莱斯、谢蒂内等）。这个词表对数量敏感，堆太多会让字幕变成热词串。想加球员或改词表：在应用数据目录建 hotwords-team.txt，一行一个词，写在里面的词会替代内置表。</p>
-    <p class="hint">转字幕在本机离线运行，音频不出网。耗时约为录像时长的 1/8～1/15（4 小时约 8-15 分钟）。有录制在进行时会自动让路，转写失败不影响录像。</p>
-    <label class="check"><input id="setUpload115" type="checkbox" /> 录完自动备份到 115 网盘</label>
-    <label>本地保留 <input id="setUpload115Keep" type="number" min="0" max="365" step="1" style="width:70px" /> 天（0=不删）</label>
-    <p class="hint">成品与字幕会传到 115 的「直播录制备份」目录（经本机 OpenList 中转），传完校验大小一致才记账；只有确认上传过的文件才会按保留天数清理本地。录制期间不传，失败自动重试。</p>
-    <label class="check"><input id="setAutoStart" type="checkbox" /> 开机自动启动</label>
-    <label>Webhook 通知 <input id="setWebhook" type="text" placeholder="https://公网地址/钩子 (开播/录完时POST)" /></label>
-    <p class="hint">存储预估：原画约 2-4 GB/小时·路；建议开启保留天数清理</p>
+      <div class="settings-group-title">监控与录制</div>
+      <label>轮询间隔 <input id="setPoll" type="number" min="1" max="10" /> 秒（越小开播发现越快，建议 2-3）</label>
+      <label>最大同时录制数 <input id="setMax" type="number" min="1" max="20" /></label>
+      <label>录制画质 <select id="setQuality">
+        <option value="lowest">最低画质（最省空间）</option>
+        <option value="highest">最高画质（原画）</option>
+        <option value="FULL_HD1">原画档</option>
+        <option value="HD1">蓝光</option>
+        <option value="SD1">超清</option>
+        <option value="SD2">高清</option>
+      </select>（指定档不存在时自动向下回落）</label>
+      <label>保存路径
+        <span class="dir-row">
+          <input id="setOutDir" type="text" placeholder="recordings = 默认数据目录（可填绝对路径）" />
+          <button id="btnPickOutDir" type="button" class="ghost" title="选择文件夹">浏览…</button>
+        </span>
+        <span id="setOutDirHint" class="dir-hint"></span>
+      </label>
+      <label>磁盘最低剩余 <input id="setDisk" type="number" min="0" max="500" /> GB（低于即停止录制）</label>
+      <label>定时分段 <input id="setSeg" type="text" placeholder="90 = 分钟; 500MB = 按大小; 0 = 不分段" /></label>
+      <label>录像保留 <input id="setKeep" type="number" min="0" max="3650" /> 天（0=永久保留）</label>
+      <label class="check"><input id="setNoSleep" type="checkbox" /> 录制期间阻止系统休眠</label>
+
+      <div class="settings-group-title">后处理与夜间时段</div>
+      <label>最小处理文件 <input id="setMinSize" type="number" min="0" max="100000" /> MB（小于此的分片跳过转封装，过滤断流残片，0=不过滤）</label>
+      <label>同时处理场数 <select id="setPostConc">
+        <option value="1">1（串行，最稳）</option>
+        <option value="2">2（同时处理两场）</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select>（多场同时收尾可加快排队；电脑负载高时调回 1）</label>
+      <label class="check"><input id="setMerge" type="checkbox" /> 多段自动拼接为单文件（断流重连/定时分段的分片最终拼回一个视频）</label>
+      <label class="check"><input id="setPostQuiet" type="checkbox" /> 启用后处理与字幕夜间时段</label>
+      <label>每天静音开始 <input id="setPostQuietStart" type="time" step="60" /></label>
+      <label>每天静音结束 <input id="setPostQuietEnd" type="time" step="60" /></label>
+      <p class="hint">按电脑本地时间，可跨午夜。后处理任务在时段内排队；自动字幕仅在此时段且所有主播均下播、没有录制或收尾任务时运行，开播或时段结束会暂停并稍后续做。</p>
+
+      <div class="settings-group-title">离线字幕转写</div>
+      <label class="check"><input id="setTranscribeEnabled" type="checkbox" /> 启用字幕转写（总开关）</label>
+      <p class="hint">关闭会停止当前识别并保留任务；打开后遵守所选运行模式；“立即转写”可跳过夜间限制，仍等待所有主播下播后运行。已中断的视频会从头识别。人工暂停的任务需单独点击继续。</p>
+      <label class="check"><input id="setAutoTranscribe" type="checkbox" /> 录完自动加入字幕队列（本地离线，占 CPU）</label>
+      <label>转写字幕方言
+        <select id="setAsrLanguage">
+          <option value="Tianjin">天津话（默认）</option>
+          <option value="">自动识别</option>
+          <option value="Chinese">普通话</option>
+          <option value="Dongbei">东北话</option>
+          <option value="Sichuan">四川话</option>
+          <option value="Henan">河南话</option>
+          <option value="Shandong">山东话</option>
+          <option value="Shaanxi">陕西话</option>
+          <option value="Shanxi">山西话</option>
+          <option value="Hebei">河北话</option>
+          <option value="Anhui">安徽话</option>
+          <option value="Hubei">湖北话</option>
+          <option value="Hunan">湖南话</option>
+          <option value="Jiangxi">江西话</option>
+          <option value="Zhejiang">浙江话</option>
+          <option value="Yunnan">云南话</option>
+          <option value="Guizhou">贵州话</option>
+          <option value="Gansu">甘肃话</option>
+          <option value="Ningxia">宁夏话</option>
+          <option value="Fujian">福建话</option>
+          <option value="Cantonese (Guangdong accent)">粤语（广东）</option>
+          <option value="Cantonese (Hong Kong accent)">粤语（香港）</option>
+          <option value="Wu language">吴语</option>
+          <option value="Minnan language">闽南语</option>
+          <option value="English">英语</option>
+        </select>
+      </label>
+      <p class="hint">指定方言能避免口音被“洗”成普通话、保留原词。默认天津话；其他地区或多种方言混杂时改选对应方言或“自动识别”。</p>
+      <label class="check"><input id="setTeamHotwords" type="checkbox" /> 启用天津津门虎球队热词</label>
+      <label>球队热词数量（0=关闭，最多 25）
+        <input id="setTeamHotwordsLimit" type="number" min="0" max="25" step="1" />
+      </label>
+      <p class="hint">默认只取 6 个最易识别错的外援/专名（基莱斯、谢蒂内等）。这个词表对数量敏感，堆太多会让字幕变成热词串。想加球员或改词表：在应用数据目录建 hotwords-team.txt，一行一个词，写在里面的词会替代内置表。</p>
+      <p class="hint">转字幕在本机离线运行，音频不出网。耗时约为录像时长的 1/8～1/15（4 小时约 8-15 分钟）。有录制在进行时会自动让路，转写失败不影响录像。</p>
+
+      <div class="settings-group-title">云端备份与系统</div>
+      <label class="check"><input id="setUpload115" type="checkbox" /> 录完自动备份到 115 网盘</label>
+      <label>本地保留 <input id="setUpload115Keep" type="number" min="0" max="365" step="1" style="width:84px" /> 天（0=不删）</label>
+      <p class="hint">成品与字幕会传到 115 的「直播录制备份」目录（经本机 OpenList 中转），传完校验大小一致才记账；只有确认上传过的文件才会按保留天数清理本地。录制期间不传，失败自动重试。</p>
+      <label class="check"><input id="setAutoStart" type="checkbox" /> 开机自动启动</label>
+      <label>Webhook 通知 <input id="setWebhook" type="text" placeholder="https://公网地址/钩子（开播/录完时 POST）" /></label>
+      <p class="hint">存储预估：原画约 2-4 GB/小时·路；建议开启保留天数清理</p>
     </div>
     <div class="drawer-actions">
       <button id="btnSaveSettings" class="primary">保存</button>
@@ -209,18 +266,23 @@
       </div>
     </form>
   </dialog>
+
   <dialog id="recordingsDialog" class="room-dialog recordings-dialog">
-    <div class="recordings-head"><h2>录像目录</h2><button id="recordingsClose" type="button">关闭</button></div>
-    <p id="recordingsPath" class="recordings-path"></p>
     <div class="recordings-head">
-      <button id="recordingsUp" type="button">上一级</button>
-      <button id="recordingsRefresh" type="button">刷新</button>
-      <button id="recordingsCopy" type="button">复制目录路径</button>
-      <button id="recordingsSystem" type="button">系统文件管理器</button>
+      <h2>录像目录</h2>
+      <button id="recordingsClose" type="button" class="ghost">关闭</button>
+    </div>
+    <p id="recordingsPath" class="recordings-path"></p>
+    <div class="recordings-head recordings-bar">
+      <button id="recordingsUp" type="button" class="ghost">上一级</button>
+      <button id="recordingsRefresh" type="button" class="ghost">刷新</button>
+      <button id="recordingsCopy" type="button" class="ghost">复制目录路径</button>
+      <button id="recordingsSystem" type="button" class="ghost">系统文件管理器</button>
     </div>
     <p id="recordingsStatus" role="status" aria-live="polite"></p>
     <div id="recordingsEntries" class="recordings-entries"></div>
   </dialog>
+
   <footer id="appFooter">关闭窗口 = 后台继续录制 · 退出请用托盘图标 → 退出</footer>
   <script src="layout.js"></script>
   <script src="app.js"></script>
