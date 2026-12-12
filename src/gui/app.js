@@ -187,7 +187,7 @@ function applyListFilter(body) {
       empty.dataset.key = 'no-matches';
       const td = document.createElement('td');
       td.className = 'sub';
-      td.colSpan = 8;
+      td.colSpan = 7;
       td.textContent = '没有匹配的主播，请调整搜索词或筛选条件。';
       empty.appendChild(td);
     }
@@ -195,8 +195,8 @@ function applyListFilter(body) {
   } else if (empty) empty.remove();
 }
 function initListFilter() {
-  $('listSearch').oninput = safe(render, 'list-search');
-  $('listStatus').onchange = safe(render, 'list-filter');
+  $('listSearch').oninput = safe(renderSmart, 'list-search');
+  $('listStatus').onchange = safe(renderSmart, 'list-filter');
 }
 
 // ---- 主表渲染 ----
@@ -402,7 +402,8 @@ function renderTranscribe() {
   }
   if (pendingItems.length) {
     pend.hidden = false;
-    if (typeof pend.replaceChildren === 'function') {
+    const pendSig = JSON.stringify(pendingItems.map(i => [i.id, i.name, i.file, i.stage, i.status]));
+    if (typeof pend.replaceChildren === 'function' && (!pend.dataset || pend.dataset.sig !== pendSig)) {
       pend.replaceChildren(...pendingItems.map(i => {
         const row = document.createElement('div'); row.className = 'ts-prow';
         const label = document.createElement('span'); label.className = 'ts-plabel';
@@ -426,9 +427,11 @@ function renderTranscribe() {
         row.append(label, toggle, btn);
         return row;
       }));
+      if (pend.dataset) pend.dataset.sig = pendSig;
     }
   } else if (pend.hidden !== true) {
     pend.hidden = true;
+    if (pend.dataset) pend.dataset.sig = '';
   }
 
   if (!run) {
@@ -660,10 +663,10 @@ function statusCell(s, kind) {
 }
 function renderHistory() {
   const hist = (state && state.history) || [];
-  const hb = $('historyBody');
-  hb.innerHTML = '';
-  for (const h of hist) {
+  const incoming = document.createElement('tbody');
+  hist.forEach((h, idx) => {
     const tr = document.createElement('tr');
+    tr.dataset.key = `${h.at || 0}:${h.rid || ''}:${idx}`;
     const d = new Date(h.at || Date.now());
     const p = (n) => String(n).padStart(2, '0');
     const when = `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -681,8 +684,9 @@ function renderHistory() {
     const td7=statusCell(h.summaryStatus, 'summary');
     const td8=statusCell(h.uploadStatus, 'upload');
     tr.append(td1, td2, td3, td4, td5, td6, td7, td8);
-    hb.appendChild(tr);
-  }
+    incoming.appendChild(tr);
+  });
+  reconcile($('historyBody'), incoming);
   $('historyEmpty').hidden = hist.length > 0;
   $('btnClearHistory').hidden = hist.length === 0;
   const hc = $('historyCount');
@@ -829,8 +833,8 @@ function openDrawer() {
   $('setMax').value = s.maxConcurrentRecordings ?? 6;
   $('setQuality').value = s.quality || 'highest';
   $('setOutDir').value = s.outputDir || 'recordings';
-  applyDirLock();
   setDirHint('', '');
+  applyDirLock();
   $('setDisk').value = s.minFreeGB ?? 5;
   $('setSeg').value = s.segment ?? '0';
   $('setMinSize').value = s.minSizeMB ?? 0;
@@ -1089,7 +1093,14 @@ setInterval(safe(async()=>{
   catch(error){if($('postUpdated'))$('postUpdated').textContent=error.message;}
   finally{clearTimeout(timer);stateFetching=false;}
 },'stateReconnect'),5000);
-setInterval(safe(() => { renderSmart(); renderPost(); }, 'tick'), 1000);
+$('postBadge').onkeydown = safe((e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('postBadge').click(); }
+}, 'postBadgeKey');
+setInterval(safe(() => {
+  if (Date.now() - lastStateAt < 900) { tickNumbers(); return; }
+  renderSmart();
+  renderPost();
+}, 'tick'), 1000);
 
 $('btnTranscribeEnabled').onclick = safe(async e => {
   const enabled = state?.settings?.transcribeEnabled === false;
