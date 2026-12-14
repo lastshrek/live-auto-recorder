@@ -22,6 +22,50 @@ from pathlib import Path
 for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_k, None)
 
+# 115 备份流量强制从当前物理网卡直出，避免被 xgCloud 的 TUN 隧道吃掉订阅流量。
+# 按“接口索引”绑定而非具体 IP：换 Wi-Fi / 插网线 / 换机器都能自动适配。
+# IP_BOUND_IF=25(IPPROTO_IP)、IPV6_BOUND_IF=125(IPPROTO_IPV6)，仅作用于本进程，
+# 不改系统路由、不改 xgCloud 配置，其他进程走 VPN 的行为不变。
+import re as _re
+import socket as _socket
+import subprocess as _subprocess
+
+
+def _physical_ifindex():
+    """用系统默认路由找出真正的物理出口，排除虚拟接口。"""
+    out = _subprocess.check_output(["route", "-n", "get", "default"], text=True)
+    m = _re.search(r"interface:\s*(\S+)", out)
+    if not m:
+        raise RuntimeError("找不到默认路由接口")
+    name = m.group(1)
+    if name.startswith(("utun", "ppp", "lo", "gif", "ipsec", "bridge")):
+        raise RuntimeError(f"默认路由是虚拟接口 {name}，拒绝绑定")
+    return _socket.if_nametoindex(name)
+
+
+try:
+    _UP_IF_IDX = _physical_ifindex()
+except Exception as _e:
+    # 无法确定出口时跳过绑定，保证备份优先继续，不让脚本崩。
+    print(f"[warn] 无法确定物理出口，跳过接口绑定: {_e}", flush=True)
+    _UP_IF_IDX = None
+
+if _UP_IF_IDX is not None:
+    _orig_socket_init = _socket.socket.__init__
+
+    def _bound_socket_init(self, family=_socket.AF_INET, type=_socket.SOCK_STREAM,
+                           proto=0, fileno=None):
+        _orig_socket_init(self, family, type, proto, fileno)
+        try:
+            if family == _socket.AF_INET:
+                self.setsockopt(_socket.IPPROTO_IP, 25, _UP_IF_IDX)
+            elif family == _socket.AF_INET6:
+                self.setsockopt(_socket.IPPROTO_IPV6, 125, _UP_IF_IDX)
+        except OSError:
+            pass  # 某些 socket 类型不支持绑定时，维持原行为
+
+    _socket.socket.__init__ = _bound_socket_init
+
 from p115client import P115Client
 
 def data_dir():
