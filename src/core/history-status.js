@@ -12,9 +12,55 @@ const path = require('node:path');
 
 const CACHE_MS = 2000;
 const _cache = new Map(); // key -> { at, value }
+const _dirCache = new Map(); // dir -> { at, mtimeMs, value:Map<场次签名, {txt,srt,md}> }
 let _uploadCache = null;  // { at, mtimeMs, records:Set<绝对路径> }
 
-function _resetCache() { _cache.clear(); _uploadCache = null; }
+function _resetCache() { _cache.clear(); _dirCache.clear(); _uploadCache = null; }
+
+// 边录边转守护进程写的是「主播_房间号_20261206_180732.live.srt」或
+// 「2026-12-14_主播_13-18-22_未命名主题.live.srt」，与成片文件名不同。
+// 用「日期 + 开场时间」当场次签名，把两套命名对起来。
+function _sessionSig(name) {
+  // 必须带边界，否则「910674086035」会被误当成 9106-74-08。
+  const d = String(name).match(/(?:^|[^\d])(\d{4})-?(\d{2})-?(\d{2})(?:[^\d]|$)/);
+  if (!d) return '';
+  const rest = String(name).slice(d.index + d[0].length);
+  const t = rest.match(/(\d{2})-?(\d{2})-?(\d{2})/);
+  if (!t) return '';
+  return d[1] + d[2] + d[3] + '|' + t[1] + t[2] + t[3];
+}
+
+// 本地文件清理后目录里已没有副产物，用成片名推导 .live.* 候选路径去查上传记录。
+function _liveCandidates(name) {
+  const m = String(name).match(/^(\d{4}-\d{2}-\d{2}(?:凌晨)?_.+?_\d{2}-\d{2}-\d{2})_/);
+  if (!m) return { txt: [], srt: [], md: [] };
+  const p = m[1] + '_未命名主题.live';
+  return { txt: [p + '.txt'], srt: [p + '.srt'], md: [p + '.摘要.md'] };
+}
+
+// 扫描录像目录里的 .live.* 副产物，按目录 mtime 缓存，避免每条历史都扫盘。
+function _liveIndex(dir) {
+  let st;
+  try { st = fs.statSync(dir); } catch { return new Map(); }
+  const hit = _dirCache.get(dir);
+  if (hit && hit.mtimeMs === st.mtimeMs && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const idx = new Map();
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      const sig = _sessionSig(f);
+      if (!sig) continue;
+      let kinds = idx.get(sig);
+      if (!kinds) { kinds = { txt: [], srt: [], md: [] }; idx.set(sig, kinds); }
+      const lower = f.toLowerCase();
+      if (lower.endsWith('.live.txt')) kinds.txt.push(f);
+      else if (lower.endsWith('.live.srt')) kinds.srt.push(f);
+      else if (lower.endsWith('.live.摘要.md')) kinds.md.push(f);
+    }
+  } catch {}
+  _dirCache.set(dir, { at: Date.now(), mtimeMs: st.mtimeMs, value: idx });
+  if (_dirCache.size > 50) _dirCache.clear();
+  return idx;
+}
 
 /** 统一成小写绝对路径，避免盘符/分隔符差异导致匹配失败 */
 function _norm(p) {
@@ -91,9 +137,18 @@ function statusFor(entry, fallbackRoot, runningMap, uploaded) {
   // 本地文件可能已上传 115 后被清理；这时以 upload-state.json 的记录兜底，
   // 否则界面会误显示成「未转录 / 未生成」。
   const remoteHas = (p) => !!(uploaded && uploaded.has(_norm(p)));
-  const txtDone = hasTxt || remoteHas(txt);
-  const srtDone = hasSrt || remoteHas(srt);
-  const mdDone = hasMd || remoteHas(md);
+
+  // 实时字幕链路(.live.*)与成片同名副产物并存，按场次签名把它们对上。
+  const dir = path.dirname(video);
+  const liveFiles = _liveIndex(dir).get(_sessionSig(path.basename(video))) || { txt: [], srt: [], md: [] };
+  const candidates = _liveCandidates(path.basename(video));
+  const liveHas = (k) => liveFiles[k].length > 0;
+  const liveRemote = (k) => !!(uploaded &&
+    (liveFiles[k].some(f => uploaded.has(_norm(path.join(dir, f)))) ||
+      candidates[k].some(f => uploaded.has(_norm(path.join(dir, f))))));
+  const txtDone = hasTxt || remoteHas(txt) || liveHas('txt') || liveRemote('txt');
+  const srtDone = hasSrt || remoteHas(srt) || liveHas('srt') || liveRemote('srt');
+  const mdDone = hasMd || remoteHas(md) || liveHas('md') || liveRemote('md');
 
   // 转录状态：队列实时进度优先，其次看产物，再次看是否排队
   const live = (runningMap && runningMap.get(video)) || null;
@@ -147,4 +202,4 @@ function attach(history, fallbackRoot, transcriberSnapshot, uploadStatePath) {
   });
 }
 
-module.exports = { statusFor, attach, _resetCache };
+module.exports = { statusFor, attach, _resetCache, _sessionSig, _liveCandidates };

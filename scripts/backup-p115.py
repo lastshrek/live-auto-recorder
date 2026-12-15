@@ -138,7 +138,9 @@ def collect(root):
         for name in os.listdir(folder):
             if name.startswith(".") or not name.lower().endswith(FILE_SUFFIXES):
                 continue
-            if "_纯享版" not in name:
+            # 成片用 _纯享版；边录边转的副产物用 .live.*（未命名主题.live.srt 等）
+            # 两边都要备份，否则 upload-state 里没有记录，清理本地后状态会回退成「未转录/未生成」
+            if "_纯享版" not in name and ".live." not in name:
                 continue
             path = os.path.join(folder, name)
             try:

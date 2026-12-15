@@ -63,6 +63,64 @@ test('removed profile window cannot reappear when its delayed page load finishes
  const sess=new module.exports.DouyinSession();const first=sess._profileDomScan('profile');assert.equal(sess.profileWins.size,1);
  await sess._profileDomScan('profile');assert.equal(created,1);sess.closeProfileWindow('profile');release();assert.equal(await first,'');assert.equal(sess.profileWins.size,0);
 });
+test('hidden pages block media/VOD but leave signature APIs and scripts alone',()=>{
+ const {BLOCKED_URLS,NO_VIDEO_SCRIPT}=require('../src/core/background-page');
+ for(const p of ['*.flv*','*.m3u8*','*.m4s*','*.mp4*','*.webm*','*douyinvod*','*.gif*','*.woff*'])
+   assert.ok(BLOCKED_URLS.includes(p),'缺少拦截规则 '+p);
+ assert.ok(!BLOCKED_URLS.some(p=>/enter|webcast|api|\.js/.test(p)),'不能拦截签名脚本与 enter API');
+ assert.match(NO_VIDEO_SCRIPT,/wakeLock/);
+ assert.match(NO_VIDEO_SCRIPT,/MediaSource/);
+ assert.match(NO_VIDEO_SCRIPT,/AudioContext/);
+ assert.match(NO_VIDEO_SCRIPT,/HTMLMediaElement\.prototype\.play/);
+});
+test('warm page restores background throttling once its signature context is ready',async()=>{
+ const vm=require('node:vm'),{EventEmitter}=require('node:events');let throttled=0;
+ class Win extends EventEmitter{
+   constructor(){super();this.webContents={setAudioMuted(){},setBackgroundThrottling(){throttled++;},isCrashed(){return false;},getURL(){return 'about:blank';},on(){},once(){}};}
+   loadURL(){return Promise.resolve();}
+   isDestroyed(){return false;}
+   destroy(){}
+ }
+ const module={exports:{}};
+ const fakeRequire=id=>{
+   if(id==='electron')return {BrowserWindow:Win,session:{defaultSession:{setUserAgent(){}}}};
+   if(id==='../util/log')return {info(){},warn(){},error(){}};
+   if(id==='../util/const')return {UA:'ua',sleep:async()=>{},douyinEnterUrl:()=>'',douyinEnterUrlByRoomId:()=>''};
+   if(id==='./adapter/douyin')return {normalizeEnter:x=>x};
+   if(id==='./page-eval')return {evaluateNow:async()=>'',releaseEvaluation(){},attachEvaluation(){}};
+   if(id==='./background-page')return {guardBackgroundPage:async()=>{}};
+   return require(id);
+ };
+ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/core/session.js'),'utf8'),{module,exports:module.exports,setTimeout,clearTimeout,console,require:fakeRequire});
+ await new module.exports.DouyinSession()._warm();
+ assert.ok(throttled>0,'热身页完成后必须恢复后台节流');
+});
+test('live-transcribe sidecars with different names count as transcribed and summarized',()=>{
+ const {statusFor,_resetCache}=require('../src/core/history-status');_resetCache();
+ const dir=fs.mkdtempSync(path.join(root,'live-sidecars-'));
+ const video=path.join(dir,'2026-12-14_木木（顺利上岸版_13-18-22_耐看型进来多待会嘛～随便聊聊_纯享版.mp4');
+ fs.writeFileSync(video,'x');
+ for(const f of ['2026-12-14_木木（顺利上岸版_13-18-22_未命名主题.live.srt','2026-12-14_木木（顺利上岸版_13-18-22_未命名主题.live.txt','2026-12-14_木木（顺利上岸版_13-18-22_未命名主题.live.摘要.md'])fs.writeFileSync(path.join(dir,f),'x');
+ const s=statusFor({files:[video]},root,new Map(),new Set());
+ assert.equal(s.transcribe.status,'done');assert.equal(s.summary.status,'done');
+});
+test('legacy live sidecar naming maps to the same session',()=>{
+ const {statusFor,_resetCache}=require('../src/core/history-status');_resetCache();
+ const dir=fs.mkdtempSync(path.join(root,'legacy-live-'));
+ const video=path.join(dir,'2026-12-06_✨聚金阁✨_18-07-32_正在直播_纯享版.mp4');
+ fs.writeFileSync(video,'x');
+ fs.writeFileSync(path.join(dir,'✨聚金阁✨_910674086035_20261206_180732.live.摘要.md'),'md');
+ assert.equal(statusFor({files:[video]},root,new Map(),new Set()).summary.status,'done');
+});
+test('uploaded live sidecars still count after local cleanup',()=>{
+ const {statusFor,_resetCache}=require('../src/core/history-status');_resetCache();
+ const dir=fs.mkdtempSync(path.join(root,'uploaded-live-'));
+ const video=path.join(dir,'2026-12-14_主播_13-18-22_标题_纯享版.mp4');
+ fs.writeFileSync(video,'x');
+ const srt=path.join(dir,'2026-12-14_主播_13-18-22_未命名主题.live.srt');
+ const s=statusFor({files:[video]},root,new Map(),new Set([srt.toLowerCase()]));
+ assert.equal(s.transcribe.status,'done');
+});
 test('legacy segments migrate while invalid configuration fields are normalized',()=>{
  const {dir,store}=isolatedStore('legacy-');fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({watchlist:[null,3,{rid:'123456'}],settings:{segmentMin:25,pollIntervalSec:'broken',maxConcurrentRecordings:200,keepRaw:'no'}}));
  const c=store.load();assert.equal(c.settings.segment,'25');assert.equal(c.settings.pollIntervalSec,3);assert.equal(c.settings.maxConcurrentRecordings,20);assert.equal(c.settings.keepRaw,true);assert.equal(c.watchlist.length,1);

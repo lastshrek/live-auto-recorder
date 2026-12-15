@@ -72,6 +72,9 @@ class DouyinSession {
     }
     await sleep(6000);
     if (win.isDestroyed() || win.webContents.isCrashed()) throw new Error('热身页渲染器已退出');
+    // 热身上下文只用来在页内 fetch enter API(经 CDP 执行，不受节流影响)，
+    // 不需要直播广场页全速渲染；拿到 Cookie/签名后立刻恢复后台节流。
+    try { if (typeof win.webContents.setBackgroundThrottling === 'function') win.webContents.setBackgroundThrottling(true); } catch {}
     this.win = win;
     log.info('[session] 热身完成');
   }
