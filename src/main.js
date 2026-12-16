@@ -8,6 +8,10 @@ const { notify: systemNotify } = require('./util/notify');
 // 锚定进程工作目录到可写数据根(配置/录像等相对路径依赖此设定)。
 // 打包后 __dirname 位于 app.asar 内 —— 它是只读归档文件，chdir 进去会 ENOTDIR，
 // 所以用安装目录(Windows)或 userData(macOS/Linux)。bootstrap 已设置 LR_ROOT。
+// Windows 用固定 AUMID，系统通知才能稳定弹横幅（与 macOS osascript 对齐）。
+if (process.platform === 'win32') {
+  try { app.setAppUserModelId('com.live-recorder.app'); } catch {}
+}
 const ROOT = process.env.LR_ROOT || dataRoot(app);
 process.env.LR_ROOT = ROOT;
 try {

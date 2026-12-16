@@ -44,7 +44,8 @@ def _physical_ifindex():
 
 
 try:
-    _UP_IF_IDX = _physical_ifindex()
+    # Windows 没有 xgCloud TUN，默认路由就是物理网卡，无需绑定。
+    _UP_IF_IDX = None if os.name == "nt" else _physical_ifindex()
 except Exception as _e:
     # 无法确定出口时跳过绑定，保证备份优先继续，不让脚本崩。
     print(f"[warn] 无法确定物理出口，跳过接口绑定: {_e}", flush=True)
