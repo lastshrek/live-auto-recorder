@@ -18,8 +18,11 @@ STATE_DIR="$HOME/Library/Application Support/直播自动录制"
 JOBS="$STATE_DIR/recording-jobs.json"
 BACKUP_DIR="$STATE_DIR/app-backups"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DMG="$ROOT/dist/直播自动录制-1.0.0-mac-x64.dmg"
-VOL="/Volumes/直播自动录制 1.0.0"
+# 版本号从 package.json 读取，不再写死：npm run dist:mac 后直接跑本脚本即可升级
+VERSION="$(node -p "require('$ROOT/package.json').version" 2>/dev/null || python3 -c "import json;print(json.load(open('$ROOT/package.json'))['version'])")"
+[ -n "$VERSION" ] || die "无法从 package.json 读取版本号"
+DMG="$ROOT/dist/直播自动录制-${VERSION}-mac-x64.dmg"
+VOL="/Volumes/直播自动录制 ${VERSION}"
 LOG="[upgrade]"
 
 say() { printf '%s %s\n' "$LOG" "$*"; }
@@ -137,7 +140,7 @@ say "挂载 $DMG"
 hdiutil attach -readonly -nobrowse "$DMG" >/dev/null
 [ -d "$VOL/直播自动录制.app" ] || { hdiutil detach "$VOL" >/dev/null 2>&1 || true; die "dmg 内找不到 app"; }
 
-say "校验新包 asar 含新阈值代码..."
+say "校验新包 asar 含本次改动代码..."
 if ! python3 - "$VOL/直播自动录制.app/Contents/Resources/app.asar" <<'PY'
 import os,struct,json,sys
 p=sys.argv[1]
@@ -154,11 +157,11 @@ node=find(hdr['files'])
 if not node: sys.exit(1)
 f.seek(16+sz+int(node['offset']))
 code=f.read(node['size']).decode('utf-8','replace')
-sys.exit(0 if 'recordingCount >= Math' in code and 'isBusy: () => this.recordingCount > 0' in code else 1)
+sys.exit(0 if 'this.recordingCount >= this.cfg.settings.maxConcurrentRecordings' in code and "onEvent('offline'" in code else 1)
 PY
 then
   hdiutil detach "$VOL" >/dev/null 2>&1 || true
-  die "新包校验失败（不含新阈值代码或上传队列被误改），已中止"
+  die "新包校验失败（不含并发上限/下播通知代码），已中止"
 fi
 say "校验通过"
 

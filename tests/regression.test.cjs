@@ -121,6 +121,21 @@ test('uploaded live sidecars still count after local cleanup',()=>{
  const s=statusFor({files:[video]},root,new Map(),new Set([srt.toLowerCase()]));
  assert.equal(s.transcribe.status,'done');
 });
+test('offline event is emitted once as soon as stop is confirmed',async()=>{
+ const s=scheduler(),t=task();t.state='recording';t.offCount=0;t.rec={lastProgressAt:0};
+ t.lastInfo={nickname:'主播',title:'标题'};
+ const events=[];s.onEvent=(type,data)=>events.push({type,data});
+ s.sess.getRoomInfo=async()=>({live:false,nickname:'主播',title:'标题'});
+ s._stopJob=async()=>{t.state='idle';};
+ await s._poll(t);assert.equal(events.filter(e=>e.type==='offline').length,0);
+ await s._poll(t);
+ const off=events.filter(e=>e.type==='offline');
+ assert.equal(off.length,1,'确认下播应立即发 offline，不等转封装');
+ assert.equal(off[0].data.nickname,'主播');
+ assert.ok(off[0].data.secs>=0);
+ t.state='recording';await s._poll(t);
+ assert.equal(events.filter(e=>e.type==='offline').length,1,'同一场只通知一次');
+});
 test('legacy segments migrate while invalid configuration fields are normalized',()=>{
  const {dir,store}=isolatedStore('legacy-');fs.writeFileSync(path.join(dir,'config.json'),JSON.stringify({watchlist:[null,3,{rid:'123456'}],settings:{segmentMin:25,pollIntervalSec:'broken',maxConcurrentRecordings:200,keepRaw:'no'}}));
  const c=store.load();assert.equal(c.settings.segment,'25');assert.equal(c.settings.pollIntervalSec,3);assert.equal(c.settings.maxConcurrentRecordings,20);assert.equal(c.settings.keepRaw,true);assert.equal(c.watchlist.length,1);

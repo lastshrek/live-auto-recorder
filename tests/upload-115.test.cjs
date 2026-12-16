@@ -111,6 +111,17 @@ test('保留天数清理只删已确认上传且大小一致的文件', async ()
   } finally { up.stop(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('内置上传关闭时 cleanup 不动外部脚本的 upload-state 与本地文件', () => {
+  const { dir, mp4 } = fixture();
+  const statePath = path.join(dir, 's.json');
+  const rec = { [mp4]: { size: 2048, mtimeMs: 1, at: Date.now() - 30 * 86400000 } };
+  require('node:fs').writeFileSync(statePath, JSON.stringify(rec));
+  const up = new Uploader({ settings: { ...settings(0), upload115: false }, roots: () => [dir], statePath });
+  assert.equal(up.cleanup(), 0);
+  assert.equal(fs.existsSync(mp4), true, '外部脚本负责的文件绝不能被内置清理删除');
+  assert.deepEqual(JSON.parse(fs.readFileSync(statePath, 'utf8')), rec, '记账也不能被覆写');
+});
+
 test('录制进行中不上传，空转等待', async () => {
   const { server, store, port } = await fakeDav();
   const { dir, mp4 } = fixture();

@@ -25,8 +25,9 @@ class DouyinSession {
   constructor() {
     this.win = null;
     this.warming = null;
-    this.profileWins = new Map(); // secUid -> 常驻主页监控窗口
-    this.profileReloads = new Map(); // secUid -> 上次刷新时间
+    this.profileWins = new Map(); // secUid -> 扫描中的主页窗口（扫描结束即销毁）
+    this.profileReloads = new Map(); // 兼容旧字段，不再用于常驻刷新
+    this._profileScans = new Map(); // secUid -> 进行中的扫描 Promise（并发去重）
     this.identityCache=new Map();this.identityRequests=new Map();
   }
 
@@ -195,66 +196,66 @@ class DouyinSession {
     return '';
   }
 
-  // 主页监控: 常驻隐藏主页页, DOM 扫描直播入口(页面自己轮询自己的API并渲染, 无需我们处理签名)
-  // 每 PROFILE_RELOAD_MS 刷新一次页面, 保证状态新鲜(主播开播后最迟一个刷新周期内可发现)
+  // 主页监控: 按需短开窗口 → 扫描直播入口 → 立即销毁。
+  // 同 secUid 并发去重；扫描期间仍挂在 profileWins 上，closeProfileWindow 可随时取消。
   async _profileDomScan(secUid) {
-    let win = this.profileWins.get(secUid);
-    if (!win || win.isDestroyed()) {
-      win = new BrowserWindow({
-        show: false, width: 1280, height: 860,
-        webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false },
-      });
-      win.webContents.setAudioMuted(true);
-      this.profileWins.set(secUid, win);
-      win.on('closed', () => {
-        if(this.profileWins.get(secUid)===win){this.profileWins.delete(secUid);this.profileReloads.delete(secUid);}
-      });
-      this.profileReloads.set(secUid, Date.now());
-      await guardBackgroundPage(win);
-      if(win.isDestroyed()||this.profileWins.get(secUid)!==win)return '';
+    const pending = this._profileScans.get(secUid);
+    if (pending) return pending;
+    const job = this._scanProfileOnce(secUid).finally(() => this._profileScans.delete(secUid));
+    this._profileScans.set(secUid, job);
+    return job;
+  }
+
+  async _scanProfileOnce(secUid) {
+    const win = new BrowserWindow({
+      show: false, width: 1280, height: 860,
+      webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false },
+    });
+    win.webContents.setAudioMuted(true);
+    this.profileWins.set(secUid, win);
+    this.profileReloads.delete(secUid);
+    const alive = () => !win.isDestroyed() && this.profileWins.get(secUid) === win;
+    await guardBackgroundPage(win);
+    try {
+      if (!alive()) return '';
+      // 主页是 SPA, 每次都重新加载才能保证开播状态最新；不再 N 个窗口 24h 常驻。
       await loadWithTimeout(win, 'https://www.douyin.com/user/' + secUid, 20000);
-      if(win.isDestroyed()||this.profileWins.get(secUid)!==win)return '';
+      if (!alive()) return '';
       await sleep(8000);
-      // 首屏渲染完成后打开后台节流: 隐藏页的计时器/RxJS 轮询降到 1Hz, 常驻 CPU 大降。
-      // 扫描和 60s 刷新都是按需触发, 不受节流影响; 每次刷新又会重置页面的"隐藏计时",
-      // 不会落到 5 分钟后的 1/min 强节流里。
-      try { if (typeof win.webContents.setBackgroundThrottling === 'function') win.webContents.setBackgroundThrottling(true); } catch {}
-    } else {
-      // 定期刷新: 页面是SPA, 不刷新可能永远不渲染新开播状态
-      const last = this.profileReloads.get(secUid) || 0;
-      if (Date.now() - last > 60000) {
-        this.profileReloads.set(secUid, Date.now());
-        try { win.webContents.reload(); } catch {}
-        await sleep(6000);
+      if (!alive()) return '';
+      // 纯字面量脚本: 扫描指向直播间的链接
+      const found = await execWithTimeout(
+        win.webContents,
+        `(() => {
+          const rooms=new Set();
+          const links = document.querySelectorAll('a[href*="live.douyin.com/"], [class*="live"] a[href]');
+          for (const a of links) {
+            const m = (a.href || '').match(/live\\.douyin\\.com\\/(\\d{6,13})/);
+            if (m) rooms.add(m[1]);
+          }
+          return Array.from(rooms).slice(0,8);
+        })()`,
+        10000,
+      );
+      if (!alive()) return '';
+      if(this.identityCache.size>500)for(const [rid,item] of this.identityCache)if(Date.now()-item.at>30000)this.identityCache.delete(rid);
+      for(const rid of Array.isArray(found)?found:found?[found]:[]){
+        try{
+          let cached=this.identityCache.get(rid);
+          if(!cached||Date.now()-cached.at>30000){
+            let pending=this.identityRequests.get(rid);
+            if(!pending){pending=this.getRoomInfo(rid).then(info=>{const entry={secUid:info.secUid,at:Date.now()};this.identityCache.set(rid,entry);return entry;}).catch(e=>{this.identityCache.set(rid,{secUid:'',at:Date.now()});throw e;}).finally(()=>this.identityRequests.delete(rid));this.identityRequests.set(rid,pending);}
+            cached=await pending;
+          }
+          if(cached.secUid===secUid)return rid;
+        }catch(e){log.debug('[session] 主页候选房间暂时无法核验:',rid,e.message);break;}
       }
+      return '';
+    } finally {
+      try { win.destroy(); } catch {}
+      if (this.profileWins.get(secUid) === win) this.profileWins.delete(secUid);
+      this.profileReloads.delete(secUid);
     }
-    // 纯字面量脚本: 扫描指向直播间的链接
-    const found = await execWithTimeout(
-      win.webContents,
-      `(() => {
-        const rooms=new Set();
-        const links = document.querySelectorAll('a[href*="live.douyin.com/"], [class*="live"] a[href]');
-        for (const a of links) {
-          const m = (a.href || '').match(/live\\.douyin\\.com\\/(\\d{6,13})/);
-          if (m) rooms.add(m[1]);
-        }
-        return Array.from(rooms).slice(0,8);
-      })()`,
-      10000,
-    );
-    if(this.identityCache.size>500)for(const [rid,item] of this.identityCache)if(Date.now()-item.at>30000)this.identityCache.delete(rid);
-    for(const rid of Array.isArray(found)?found:found?[found]:[]){
-      try{
-        let cached=this.identityCache.get(rid);
-        if(!cached||Date.now()-cached.at>30000){
-          let pending=this.identityRequests.get(rid);
-          if(!pending){pending=this.getRoomInfo(rid).then(info=>{const entry={secUid:info.secUid,at:Date.now()};this.identityCache.set(rid,entry);return entry;}).catch(e=>{this.identityCache.set(rid,{secUid:'',at:Date.now()});throw e;}).finally(()=>this.identityRequests.delete(rid));this.identityRequests.set(rid,pending);}
-          cached=await pending;
-        }
-        if(cached.secUid===secUid)return rid;
-      }catch(e){log.debug('[session] 主页候选房间暂时无法核验:',rid,e.message);break;}
-    }
-    return '';
   }
 
   // 打开可见的抖音登录页(用户扫码); 登录态写入共享会话, 所有隐藏页共享

@@ -445,6 +445,9 @@ class Uploader {
    * 绝不动没上传成功的文件——那等于丢数据。
    */
   cleanup() {
+    // 内置上传关闭时，upload-state.json 由外部 backup-p115.py 维护，
+    // 这里绝不能替它删文件、也不能覆写它的记账。
+    if (!this.settings.upload115) return 0;
     const days = Number(this.settings.upload115RetentionDays) || 0;
     if (!days) return 0;
     const cutoff = Date.now() - days * 86_400_000;

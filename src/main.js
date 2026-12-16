@@ -1,8 +1,9 @@
 // 直播自动录制 — 主进程入口: 主窗口 + 托盘 + 系统通知 + IPC
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, nativeImage, shell, powerSaveBlocker, dialog, clipboard } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, powerSaveBlocker, dialog, clipboard } = require('electron');
 const { dataRoot } = require('./util/app-paths');
+const { notify: systemNotify } = require('./util/notify');
 
 // 锚定进程工作目录到可写数据根(配置/录像等相对路径依赖此设定)。
 // 打包后 __dirname 位于 app.asar 内 —— 它是只读归档文件，chdir 进去会 ENOTDIR，
@@ -108,18 +109,26 @@ if (!app.requestSingleInstanceLock()) {
     // 真正销毁时清引用(quit流程中允许关闭后窗口销毁): 防止残留的 destroyed 引用
     const winRef = mainWin;
     winRef.on('closed', () => { if (mainWin === winRef) mainWin = null; });
+    // 从托盘恢复显示时立刻补一次状态，界面不会停留在隐藏期间的旧数据。
+    winRef.on('show', pushState);
+    winRef.on('restore', pushState);
   }
 
   function pushState() {
-    if (mainWin && !mainWin.isDestroyed() && !mainWin.webContents.isDestroyed() && !mainWin.webContents.isCrashed() && sched) {
-      mainWin.webContents.send('state', sched.snapshot());
-    }
+    if (!mainWin || mainWin.isDestroyed() || mainWin.webContents.isDestroyed() || mainWin.webContents.isCrashed() || !sched) return;
+    // 窗口隐藏/最小化时不推 IPC：避免托盘后台每秒快照、重绘拖慢开发机。
+    if (!mainWin.isVisible() || mainWin.isMinimized()) return;
+    mainWin.webContents.send('state', sched.snapshot());
   }
 
+  const liveNotifyAt = new Map();
   function notify(title, body) {
-    try {
-      if (Notification.isSupported()) new Notification({ title, body }).show();
-    } catch {}
+    systemNotify(title, body);
+  }
+  function durationText(secs) {
+    const s = Math.max(0, Number(secs) || 0);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? `${h} 小时 ${m} 分` : `${m} 分`;
   }
 
   function createTray() {
@@ -166,6 +175,7 @@ if (!app.requestSingleInstanceLock()) {
         log.warn('[gui] 激活应用失败:', error.message);
       }
     }
+    pushState();
   }
 
   // ---------- Webhook 通知(防SSRF: 仅公网 http/https, 拒绝内网/环回/保留地址) ----------
@@ -685,7 +695,18 @@ if (!app.requestSingleInstanceLock()) {
     sched.onConfig = (c) => { cfg = c; applyAutoStart(); applySleepBlock(); };
     sched.onEvent = (type, data) => {
       pushState();
-      if (type === 'live') notify(`${data.nickname || '主播'} 开播了`, data.title || '已自动开始录制');
+      if (type === 'live') {
+        // 同一场次 15 秒内只弹一次（secUid 转正时可能连发两次 live 事件）。
+        const key = data.rid || data.nickname || '';
+        const now = Date.now();
+        if (now - (liveNotifyAt.get(key) || 0) > 15000) {
+          liveNotifyAt.set(key, now);
+          notify(`${data.nickname || '主播'} 开播了`, data.title || '已自动开始录制');
+        }
+      }
+      if (type === 'offline') {
+        notify(`${data.nickname || '主播'} 下播了`, `本次录制 ${durationText(data.secs)} · ${data.title || '已完成录制'}`);
+      }
       if (type === 'record-done') {
         const incomplete = data.warnings && data.warnings.length;
         const recovered=data.notices&&data.notices.length;

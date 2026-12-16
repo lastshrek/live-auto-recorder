@@ -26,6 +26,10 @@ const NO_VIDEO_SCRIPT=`(()=>{
   try{Object.defineProperty(window,'MediaSource',{value:undefined,configurable:true});Object.defineProperty(window,'SourceBuffer',{value:undefined,configurable:true});}catch(e){}
   try{Object.defineProperty(window,'AudioContext',{value:undefined,configurable:true});Object.defineProperty(window,'webkitAudioContext',{value:undefined,configurable:true});}catch(e){}
   try{if(navigator.wakeLock&&navigator.wakeLock.request)navigator.wakeLock.request=()=>Promise.reject(new Error('disabled by live recorder'));}catch(e){}
+  // 隐藏页不需要动画/过渡；rAF 降到 1Hz 但保证回调一定会触发（避免页面 await 挂死）。
+  const noAnim=()=>{try{const s=document.createElement('style');s.textContent='*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important;}';(document.head||document.documentElement).appendChild(s);}catch(e){}};
+  noAnim();document.addEventListener('DOMContentLoaded',noAnim,{once:true});
+  try{window.requestAnimationFrame=cb=>setTimeout(()=>cb(Date.now()),1000);}catch(e){}
 })()`;
 
 async function guardBackgroundPage(win){

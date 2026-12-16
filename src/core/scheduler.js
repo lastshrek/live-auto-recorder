@@ -423,10 +423,10 @@ class Scheduler {
         // 双保险: 任务已被替换/移除(表里不是本实例)则绝不再续链(防幽灵循环)
         if (this.tasks.get(task.key) !== task) return;
         const base = (this.cfg.settings.pollIntervalSec || 3) * 1000;
-        // 主页监控(无 rid)每轮要在常驻隐藏窗口里跑一次 DOM 扫描, 比接口轮询贵得多,
-        // 给它一个不低于 10s 的下限: 开播检出最多晚十几秒, 但常驻 CPU 能压下来一大截。
+        // 主页监控(无 rid)每轮要短开一个隐藏窗口跑 DOM 扫描, 比接口轮询贵得多,
+        // 轮询下限 120s: 开播检出最多晚两分钟, 但不再 N 个完整 SPA 窗口常驻吃内存。
         // 一旦识别出房间号就会转成普通任务, 立刻回到秒级轮询。
-        const interval = task.rid ? base : Math.max(10000, base);
+        const interval = task.rid ? base : Math.max(120000, base);
         const wobble = ((Date.now() >> 7) + task.rid.length) % 41; // 0..40 稳定变化
         const backoff = Math.min((task.pollFails || 0) * 2000, 300000);
         const t = setTimeout(() => this._loop(task), Math.round(interval * (0.8 + wobble / 100)) + backoff);
@@ -618,6 +618,7 @@ class Scheduler {
           return;
         }
         task.firstLiveAt = Date.now();
+        task.offlineNotified = false;
         const latency = task.firstLiveAt - (task.lastPollAt || task.firstLiveAt);
         log.info(`${tag} >>> 开播! 《${info.title}》 开始录制 (检测延迟≈${Math.max(0, latency)}ms+轮询间隔)`);
         await this._startJob(task, info);
@@ -650,7 +651,21 @@ class Scheduler {
         }
         task.offCount += 1;
         log.info(`${tag} 轮询显示已下播 (${task.offCount}/2)`);
-        if (task.offCount >= 2) await this._stopJob(task, '下播');
+        if (task.offCount >= 2) {
+          // 下播即时通知：不等转封装/静默时段，确认下播就发（每场只发一次）。
+          if (!task.offlineNotified) {
+            task.offlineNotified = true;
+            const info = task.lastInfo || {};
+            const secs = task.recorderStartedAt ? Math.round((Date.now() - task.recorderStartedAt) / 1000) : 0;
+            this.onEvent && this.onEvent('offline', {
+              rid: task.rid,
+              nickname: info.nickname || task.item?.name || '',
+              title: info.title || '',
+              secs,
+            });
+          }
+          await this._stopJob(task, '下播');
+        }
       }
     }
   }
