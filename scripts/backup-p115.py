@@ -19,6 +19,13 @@ import sys
 import time
 from pathlib import Path
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_k, None)
 
@@ -75,6 +82,9 @@ def data_dir():
     if override:
         return os.path.abspath(override)
     if os.name == "nt":
+        repo_root = Path(__file__).resolve().parent.parent
+        if (repo_root / "config.json").is_file() or (repo_root / "package.json").is_file():
+            return str(repo_root)
         portable = os.path.join(os.path.expanduser("~"), "live-auto-recorder")
         if os.path.isdir(portable):
             return portable
@@ -156,7 +166,7 @@ def default_dir():
     """录像根目录：优先 config.json 的 outputDir（相对路径按数据目录解析）。"""
     try:
         import json
-        cfg = json.loads((Path(data_dir()) / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads((Path(data_dir()) / "config.json").read_text(encoding="utf-8-sig"))
         raw = (cfg.get("settings") or {}).get("outputDir") or ""
         if raw:
             p = Path(raw)
@@ -173,12 +183,28 @@ def main():
     ap.add_argument("--state", default=STATE_DEFAULT)
     ap.add_argument("--cookie", default=COOKIE_DEFAULT)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--check-auth", action="store_true",
+                    help="验证 115 cookie 在线鉴权是否有效并退出")
     ap.add_argument("--keep-days", type=int, default=7,
                     help="本地保留天数（默认 7；0=不删）。只删已确认上传且大小/时间戳一致的文件")
     args = ap.parse_args()
 
-    cookie = Path(args.cookie).read_text(encoding="utf-8").strip()
+    cookie = Path(args.cookie).read_text(encoding="utf-8-sig").strip()
     client = P115Client(cookie)
+
+    if args.check_auth:
+        try:
+            resp = client.user_my_info()
+        except Exception as e:
+            print(f"115 鉴权失败: {e}", file=sys.stderr, flush=True)
+            return 1
+        if not isinstance(resp, dict) or not resp.get("state"):
+            print(f"115 鉴权无效: {resp}", file=sys.stderr, flush=True)
+            return 1
+        data = resp.get("data") or {}
+        print(f"115 鉴权通过: {data.get('uname') or '未知用户'} (uid={data.get('uid') or '?'})", flush=True)
+        return 0
+
     state = load_state(args.state)
 
     files = collect(args.dir)

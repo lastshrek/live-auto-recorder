@@ -21,6 +21,10 @@ const os = require('node:os');
 function dataRoot() {
   if (process.env.LR_ROOT) return path.resolve(process.env.LR_ROOT);
   if (process.platform === 'win32') {
+    const repoRoot = path.join(__dirname, '..', '..');
+    if (fs.existsSync(path.join(repoRoot, 'config.json')) || fs.existsSync(path.join(repoRoot, 'package.json'))) {
+      return repoRoot;
+    }
     const portable = path.join(os.homedir(), 'live-auto-recorder');
     if (fs.existsSync(portable)) return portable;
     return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), '直播自动录制');

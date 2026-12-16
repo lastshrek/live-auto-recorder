@@ -53,9 +53,9 @@ function run(cmd, args, opts = {}) {
   return r.status === 0;
 }
 
-function capture(cmd, args) {
+function capture(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, {
-    encoding: 'utf8', windowsHide: true, timeout: 30000,
+    encoding: 'utf8', windowsHide: true, timeout: 30000, ...opts,
   });
   return { ok: r.status === 0, out: ((r.stdout || '') + (r.stderr || '')).trim() };
 }
@@ -102,7 +102,7 @@ function installDeps() {
     npm_config_registry: NPM_REGISTRY,
   };
   log('  使用国内镜像加速下载…');
-  if (!run('npm', ['install', '--no-audit', '--no-fund'], { env })) {
+  if (!run('npm', ['install', '--no-audit', '--no-fund'], { env, shell: isWin })) {
     die(
       '依赖安装失败',
       '常见原因与处理：\n'
@@ -177,7 +177,7 @@ function prepareConfig() {
 
 function selfTest() {
   head('运行自检');
-  const r = capture('npm', ['run', 'transcribe:check']);
+  const r = capture('npm', ['run', 'transcribe:check'], { shell: isWin });
   if (r.ok) {
     ok('字幕环境就绪');
   } else {

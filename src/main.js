@@ -28,6 +28,7 @@ const { makeTrayIconPng } = require('./util/mkicon');
 const { openDirectory } = require('./util/open-directory');
 const { recordingPath, listRecordings, openRecording } = require('./util/recording-browser');
 const { registerProtocolHandlers, unregisterProtocolHandlers, isProtocolInvocation, ignoreProtocolOpen, installNavigationGuards, installInternalProtocolGuards } = require('./util/protocols');
+const { buildLoginItemOptions } = require('./util/platform');
 
 if (!app.requestSingleInstanceLock()) {
   log.info('已有实例在运行, 退出');
@@ -216,7 +217,13 @@ if (!app.requestSingleInstanceLock()) {
   // ---------- 开机自启 ----------
   function applyAutoStart() {
     try {
-      app.setLoginItemSettings({ openAtLogin: !!(cfg.settings.autoStart) });
+      app.setLoginItemSettings(buildLoginItemOptions({
+        openAtLogin: !!(cfg.settings.autoStart),
+        isPackaged: app.isPackaged,
+        platform: process.platform,
+        execPath: process.execPath,
+        root: ROOT,
+      }));
     } catch {}
   }
 

@@ -51,6 +51,17 @@ function autoStartNote(platform=process.platform){
   return '登录系统后自动启动';
 }
 
+// Electron setLoginItemSettings 参数：Windows 未打包源码模式必须显式传 exe + 项目根目录，
+// 否则开机自启只会打开 Electron 默认欢迎页。
+function buildLoginItemOptions({openAtLogin,isPackaged=true,platform=process.platform,execPath='',root=''}={}){
+  const enabled=!!openAtLogin;
+  if(platform==='win32'&&!isPackaged&&execPath&&root){
+    const target=/\s/.test(root)?`"${root}"`:root;
+    return {openAtLogin:enabled,path:execPath,args:[target]};
+  }
+  return {openAtLogin:enabled};
+}
+
 // 运行独立的守护进程(跨平台): Windows 走计划任务, 其他平台直接起 Node 子进程。
 // 返回 {ok, reason}; 不抛异常, 由调用方决定是否提示用户。
 function supportsIndependentGuardian(platform=process.platform){
@@ -65,4 +76,4 @@ function launcherPath(root,platform=process.platform){
   return name?path.join(root,name):null;
 }
 
-module.exports={CAPABILITIES,capabilities,autoStartNote,supportsIndependentGuardian,launcherPath};
+module.exports={CAPABILITIES,capabilities,autoStartNote,buildLoginItemOptions,supportsIndependentGuardian,launcherPath};

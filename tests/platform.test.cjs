@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const path=require('node:path'),os=require('node:os'),fs=require('node:fs');
-const {capabilities,supportsIndependentGuardian,autoStartNote,launcherPath}=require('../src/util/platform');
+const {capabilities,supportsIndependentGuardian,autoStartNote,buildLoginItemOptions,launcherPath}=require('../src/util/platform');
 const {parsePsOutput,psArgs,isSameExecutable,ffmpegName}=require('../src/core/process-query');
 const {makeTrayIconPng}=require('../src/util/mkicon');
 
@@ -27,6 +27,39 @@ test('auto-start hints name the platform the user is on',()=>{
  assert.match(autoStartNote('win32'),/Windows/);
  assert.match(autoStartNote('darwin'),/macOS/);
  assert.match(autoStartNote('linux'),/系统/);
+});
+
+test('buildLoginItemOptions passes project path on unpackaged Windows installs',()=>{
+ assert.deepEqual(
+  buildLoginItemOptions({openAtLogin:true,isPackaged:false,platform:'win32',execPath:'C:\\app\\electron.exe',root:'C:\\Users\\Alice\\live-auto-recorder'}),
+  {openAtLogin:true,path:'C:\\app\\electron.exe',args:['C:\\Users\\Alice\\live-auto-recorder']},
+ );
+ assert.deepEqual(
+  buildLoginItemOptions({openAtLogin:true,isPackaged:false,platform:'win32',execPath:'C:\\app\\electron.exe',root:'C:\\Users\\Alice Smith\\live-auto-recorder'}),
+  {openAtLogin:true,path:'C:\\app\\electron.exe',args:['"C:\\Users\\Alice Smith\\live-auto-recorder"']},
+ );
+ assert.deepEqual(
+  buildLoginItemOptions({openAtLogin:true,isPackaged:true,platform:'win32',execPath:'C:\\app\\app.exe',root:'C:\\app'}),
+  {openAtLogin:true},
+ );
+ assert.deepEqual(
+  buildLoginItemOptions({openAtLogin:true,isPackaged:false,platform:'darwin',execPath:'/app/Electron',root:'/repo'}),
+  {openAtLogin:true},
+ );
+});
+
+test('store tolerates UTF-8 BOM in config.json written by Windows PowerShell 5.1',()=>{
+ const vm=require('node:vm');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lr-bom-'));
+ fs.writeFileSync(path.join(dir,'config.json'),'\uFEFF'+JSON.stringify({watchlist:[],settings:{outputDir:'D:\\抖音录制',quality:'lowest'}}),'utf8');
+ const mod={exports:{}};
+ vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../src/core/store.js'),'utf8'),{
+  require:id=>id==='./quiet-hours'?require('../src/core/quiet-hours'):id==='../util/atomic-json'?require('../src/util/atomic-json'):require(id),
+  module:mod,exports:mod.exports,__dirname:path.join(dir,'src','core'),structuredClone,process,console,
+ });
+ const cfg=mod.exports.load();
+ assert.equal(cfg.settings.outputDir,'D:\\抖音录制');
+ assert.equal(cfg.settings.quality,'lowest');
 });
 
 test('launcher path matches the platform convention',()=>{

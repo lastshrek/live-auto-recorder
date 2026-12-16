@@ -77,7 +77,7 @@ npm install --registry=https://registry.npmmirror.com
 
 - 若 `ffmpeg-static` 下载失败，可挂代理重试，或手动下载 [ffmpeg-win32-x64.gz](https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64.gz) 解压为 `node_modules/ffmpeg-static/ffmpeg.exe`。
 - `ntsuspend` 位于 `optionalDependencies`，装不上不会中断安装，相关报错可直接忽略。
-- 不要把程序放在 `C:\Program Files`（写盘需提权）；首次运行请放行 Windows 防火墙。完整部署细节见 [Windows接入指南.md](Windows接入指南.md)。
+- 不要把程序放在 `C:\Program Files`（写盘需提权）；首次运行请放行 Windows 防火墙。完整部署细节见 [Windows完整链路部署手册.md](Windows完整链路部署手册.md)。
 
 </details>
 

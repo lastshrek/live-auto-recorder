@@ -102,7 +102,7 @@ function readConfigWithRetry(){
   for(let attempt=0;attempt<4;attempt++){
     if(attempt)syncSleep(25);
     let raw;
-    try{ raw=fs.readFileSync(CONFIG_PATH,'utf8'); }
+    try{ raw=fs.readFileSync(CONFIG_PATH,'utf8').replace(/^\uFEFF/,''); }
     catch(e){ lastError=e; if(e.code==='ENOENT')break; continue; } // 文件被替换的瞬间会短暂 ENOENT
     try{
       const value=JSON.parse(raw);
@@ -115,7 +115,7 @@ function readConfigWithRetry(){
   return {ok:false,transient:!corrupt,error:lastError};
 }
 function tryReadJson(file){
-  try{const value=JSON.parse(fs.readFileSync(file,'utf8'));return (value&&typeof value==='object'&&!Array.isArray(value))?value:null;}catch{return null;}
+  try{const value=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));return (value&&typeof value==='object'&&!Array.isArray(value))?value:null;}catch{return null;}
 }
 // 同步睡眠: 仅用于启动/热重载路径的短暂重试
 function syncSleep(ms){

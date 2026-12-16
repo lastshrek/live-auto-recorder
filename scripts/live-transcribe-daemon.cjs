@@ -28,6 +28,9 @@ const IS_WIN = process.platform === 'win32';
 function dataRoot() {
   if (process.env.LR_ROOT) return path.resolve(process.env.LR_ROOT);
   if (IS_WIN) {
+    if (fs.existsSync(path.join(ROOT, 'config.json')) || fs.existsSync(path.join(ROOT, 'package.json'))) {
+      return ROOT;
+    }
     const portable = path.join(os.homedir(), 'live-auto-recorder');
     if (fs.existsSync(portable)) return portable;
     return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), '直播自动录制');
@@ -69,7 +72,7 @@ function log(msg) {
 }
 
 function readJson(p, fallback) {
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; }
+  try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); } catch { return fallback; }
 }
 
 function userBusy() {
@@ -330,16 +333,20 @@ function tick() {
         ledger.upsert(liveTxt, { status: 'failed-transcribe', lastError: e.message, lastAttempt: Date.now() });
       }
       // 清理：只有收到推送成功回执（账本 status=pushed）才删临时文件。
-      // 否则一直保留并每分钟重试，避免静默漏推导致文字稿丢失。
+      // 注意：正式命名的 .live.txt / .live.srt 需保留给 115 备份脚本上传与保留期清理，
+      // 这里只删原始命名的冗余 .live.srt（job.srt）与 .live.concat，否则 history-status 会回退成「未转录」。
       const tryCleanup = (deadline) => {
         const rec = ledger.get(liveTxt);
         if (rec && rec.status === 'pushed') {
-          try { fs.unlinkSync(job.srt); } catch {}
-          try { fs.unlinkSync(liveTxt); } catch {}
-          if (formalSrt) { try { fs.unlinkSync(formalSrt); } catch {} }
+          if (formalSrt && formalSrt !== job.srt) {
+            try { fs.unlinkSync(job.srt); } catch {}
+          }
           try { fs.unlinkSync(job.concatList); } catch {}
-          ledger.remove(liveTxt);
           log(`推送已确认，清理临时文件: ${path.basename(liveTxt)}`);
+          return;
+        }
+        if (rec && rec.status === 'skipped') {
+          try { fs.unlinkSync(job.concatList); } catch {}
           return;
         }
         if (Date.now() < deadline) setTimeout(() => tryCleanup(deadline), 60000).unref();
