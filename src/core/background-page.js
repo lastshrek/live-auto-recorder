@@ -5,15 +5,41 @@ const log=require('../util/log');
 // 抖音首页/个人主页里自动预览的 MP4/VOD、动图、字体会把 Chromium 的
 // GPU 进程拉到 ~50% CPU，并触发 Video Wake Lock / Playing audio 断言，
 // 导致后台一直解码、系统无法自动息屏。
-// 只拦静态资源与直播拉流：绝对不能拦 script / xhr / fetch / document，
-// 否则会破坏签名脚本、enter API 和 DOM 扫描。
-const BLOCKED_URLS=[
-  '*://pull-*/*',
-  '*.flv*','*.m3u8*','*.m4s*',
-  '*.mp4*','*.webm*','*douyinvod*','*vod*',
-  '*.gif*','*.webp*','*.avif*',
-  '*.woff*','*.woff2*','*.ttf*','*.otf*',
-];
+// 注意：不能用 CDP Network.setBlockedURLs 的通配符（如 *vod*）整串匹配，
+// 否则随机 msToken/a_bogus 里一旦撞中 "vod" 三个字母就会把 enter API 全部误杀。
+// 改由 session.webRequest 按 webContentsId 隔离，仅检查 protocol/resourceType/hostname/pathname。
+const MEDIA_EXT_RE=/\.(?:flv|m3u8|m4s|mp4|webm|gif|webp|avif|woff2?|ttf|otf)(?:$|~)/i;
+const _guardedSessions=new WeakMap();
+
+function shouldBlockBackgroundRequest(rawUrl,resourceType=''){
+  if(resourceType==='mainFrame'||resourceType==='subFrame'||resourceType==='script'||resourceType==='stylesheet')return false;
+  let u;
+  try{u=new URL(rawUrl);}catch{return false;}
+  if(u.protocol!=='http:'&&u.protocol!=='https:')return false;
+  if(resourceType==='media'||resourceType==='font')return true;
+  const host=u.hostname.toLowerCase();
+  const pathname=u.pathname.toLowerCase();
+  // 绝不拦截抖音业务 API（哪怕 query 里的 msToken/a_bogus 含有 vod/.mp4 等字符）
+  if(pathname.startsWith('/webcast/')||pathname.startsWith('/aweme/'))return false;
+  if(host.startsWith('pull-')||host.includes('douyinvod'))return true;
+  return MEDIA_EXT_RE.test(pathname);
+}
+
+function attachSessionBlocker(wc){
+  const wr=wc?.session?.webRequest;
+  if(!wr||typeof wr.onBeforeRequest!=='function'||typeof wc.id!=='number')return ()=>{};
+  let ids=_guardedSessions.get(wc.session);
+  if(!ids){
+    ids=new Set();
+    _guardedSessions.set(wc.session,ids);
+    wr.onBeforeRequest((details,callback)=>{
+      if(!ids.has(details.webContentsId))return callback({});
+      return callback({cancel:shouldBlockBackgroundRequest(details.url,details.resourceType)});
+    });
+  }
+  ids.add(wc.id);
+  return ()=>ids.delete(wc.id);
+}
 
 const NO_VIDEO_SCRIPT=`(()=>{
   if(window.__lrNoVideo)return;
@@ -34,6 +60,7 @@ const NO_VIDEO_SCRIPT=`(()=>{
 
 async function guardBackgroundPage(win){
   const wc=win.webContents;if(!wc?.on||!wc.debugger)return;
+  const releaseBlocker=attachSessionBlocker(wc);
   if(!wc.getURL()){let timer;try{await Promise.race([win.loadURL('about:blank'),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('后台空白页初始化超时')),5000))]);}catch(error){log.warn('[background]',error.message);}finally{clearTimeout(timer);}}
   wc.setAudioMuted(true);let installing=false,closed=false,injected=false;
   const command=async(method,params)=>{let timer;try{return await Promise.race([wc.debugger.sendCommand(method,params),new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('后台限制安装超时')),3000))]);}finally{clearTimeout(timer);}};
@@ -41,8 +68,6 @@ async function guardBackgroundPage(win){
     try{
       attachEvaluation(wc);
       if(!injected){await command('Page.addScriptToEvaluateOnNewDocument',{source:NO_VIDEO_SCRIPT});injected=true;}
-      await command('Network.enable');
-      await command('Network.setBlockedURLs',{urls:BLOCKED_URLS});
       // 节流由各页面自行在首屏渲染完成后开启（主页监控已有 8s 后开启逻辑），
       // 这里不提前开，避免打断 SPA 首屏渲染和开播入口链接的生成。
       if(wc.getURL()&&wc.getURL()!=='about:blank')await evaluateNow(wc,NO_VIDEO_SCRIPT,5000);
@@ -50,6 +75,6 @@ async function guardBackgroundPage(win){
     catch(error){if(!closed&&!win.isDestroyed())log.warn('[background] 媒体限制暂未安装:',error.message);}finally{installing=false;}};
   wc.on('did-finish-load',apply);wc.on('media-started-playing',()=>{if(!closed)evaluateNow(wc,NO_VIDEO_SCRIPT,5000).catch(()=>{});});
   wc.debugger.on?.('detach',()=>{injected=false;if(!closed){const timer=setTimeout(apply,500);timer.unref?.();}});
-  win.once('closed',()=>{closed=true;});return apply();
+  win.once('closed',()=>{closed=true;releaseBlocker();});return apply();
 }
-module.exports={guardBackgroundPage,BLOCKED_URLS,NO_VIDEO_SCRIPT};
+module.exports={guardBackgroundPage,shouldBlockBackgroundRequest,attachSessionBlocker,NO_VIDEO_SCRIPT};

@@ -488,11 +488,17 @@ class Scheduler {
       this._stopJob(task, '直播间不可访问且持续无数据（可能下播或被封禁）').catch(err=>log.error('[sched] 异常下播收尾失败:',err.message));
     }
     if (task.pollFails % 20 === 0) log.error(`[poll] ${task.rid || task.key} 连续失败 ${task.pollFails} 次，考虑检查网络/风控`);
-    // 连续失败 30 次（约90秒）→ 重建会话 + 会话告警
-    if (task.pollFails === 30) {
-      log.warn('[poll] 连续失败过多, 重建热身页会话');
-      this.onEvent && this.onEvent('session-bad', { rid: task.rid, msg: e.message });
-      try { this.sess.win && this.sess.win.destroy(); } catch {}
+    // 连续失败每满 30 次（约90秒）重建一次热身页会话（加 60s 冷却防多房间并发反复销毁新建中的窗口）
+    if (task.pollFails >= 30 && task.pollFails % 30 === 0) {
+      const now = Date.now();
+      if (!this._lastSessionRebuildAt || now - this._lastSessionRebuildAt >= 60_000) {
+        this._lastSessionRebuildAt = now;
+        log.warn('[poll] 连续失败过多, 重建热身页会话');
+        if (task.pollFails === 30 || task.pollFails % 300 === 0) {
+          this.onEvent && this.onEvent('session-bad', { rid: task.rid, msg: e.message });
+        }
+        try { this.sess.win && this.sess.win.destroy(); } catch {}
+      }
     }
   }
 

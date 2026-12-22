@@ -63,11 +63,43 @@ test('removed profile window cannot reappear when its delayed page load finishes
  const sess=new module.exports.DouyinSession();const first=sess._profileDomScan('profile');assert.equal(sess.profileWins.size,1);
  await sess._profileDomScan('profile');assert.equal(created,1);sess.closeProfileWindow('profile');release();assert.equal(await first,'');assert.equal(sess.profileWins.size,0);
 });
-test('hidden pages block media/VOD but leave signature APIs and scripts alone',()=>{
- const {BLOCKED_URLS,NO_VIDEO_SCRIPT}=require('../src/core/background-page');
- for(const p of ['*.flv*','*.m3u8*','*.m4s*','*.mp4*','*.webm*','*douyinvod*','*.gif*','*.woff*'])
-   assert.ok(BLOCKED_URLS.includes(p),'缺少拦截规则 '+p);
- assert.ok(!BLOCKED_URLS.some(p=>/enter|webcast|api|\.js/.test(p)),'不能拦截签名脚本与 enter API');
+test('hidden pages block media/VOD by host/path and never block APIs with vod/mp4 in query tokens',()=>{
+ const {shouldBlockBackgroundRequest,attachSessionBlocker,NO_VIDEO_SCRIPT}=require('../src/core/background-page');
+ for(const u of [
+   'https://pull-flv-f26.douyincdn.com/stage/stream.flv?expire=1',
+   'https://v26.douyinvod.com/obj/clip.mp4?auth=1',
+   'https://cdn.example.com/a.m3u8?token=x',
+   'https://cdn.example.com/seg.m4s',
+   'https://cdn.example.com/preview.mp4',
+   'https://cdn.example.com/preview.webm',
+   'https://p3-webcast.douyinpic.com/img/avatar.webp~tplv-obj.image',
+   'https://cdn.example.com/anim.gif',
+   'https://cdn.example.com/font.woff2',
+ ]) assert.equal(shouldBlockBackgroundRequest(u,'other'),true,'应拦截媒体/字体: '+u);
+ assert.equal(shouldBlockBackgroundRequest('https://cdn.example.com/blob','media'),true);
+ assert.equal(shouldBlockBackgroundRequest('https://cdn.example.com/font','font'),true);
+
+ // 关键回归：msToken / a_bogus 随机含 "vod" / ".mp4" 等字符时，绝不能误杀 enter API 与脚本
+ for(const [u,rt] of [
+   ['https://live.douyin.com/webcast/room/web/enter/?web_rid=910674086035&msToken=abcLudvodhMrXYZ&a_bogus=1.mp4.gif','xhr'],
+   ['https://www.douyin.com/aweme/v1/web/aweme/detail/?msToken=vodvod','fetch'],
+   ['https://lf-cdn-tos.bytescm.com/obj/static/secsdk/secsdk-lastest.umd.js?v=vod','script'],
+   ['https://live.douyin.com/','mainFrame'],
+ ]) assert.equal(shouldBlockBackgroundRequest(u,rt),false,'绝不能拦截 API/脚本: '+u);
+
+ // 仅拦截已登记的隐藏页 webContentsId，可见观看窗口放行
+ let handler;
+ const ses={webRequest:{onBeforeRequest(fn){handler=fn;}}};
+ const release=attachSessionBlocker({id:101,session:ses});
+ let res1,res2;
+ handler({webContentsId:101,url:'https://cdn.example.com/preview.mp4',resourceType:'media'},r=>res1=r);
+ handler({webContentsId:202,url:'https://cdn.example.com/preview.mp4',resourceType:'media'},r=>res2=r);
+ assert.deepEqual(res1,{cancel:true});
+ assert.deepEqual(res2,{});
+ release();
+ handler({webContentsId:101,url:'https://cdn.example.com/preview.mp4',resourceType:'media'},r=>res1=r);
+ assert.deepEqual(res1,{});
+
  assert.match(NO_VIDEO_SCRIPT,/wakeLock/);
  assert.match(NO_VIDEO_SCRIPT,/MediaSource/);
  assert.match(NO_VIDEO_SCRIPT,/AudioContext/);
@@ -628,4 +660,38 @@ test('team hotwords: core names, limit, dedupe, user override and config default
  const {store}=isolatedStore('teamhw-');const c=store.load();
  assert.equal(c.settings.teamHotwords,true,'默认启用球队热词');
  assert.equal(c.settings.teamHotwordsLimit,6,'默认取 6 个');
+});
+
+test('pollError rebuilds warm-up window periodically with cooldown and throttles session-bad events',()=>{
+ const {Scheduler}=require('../src/core/scheduler');
+ const events=[];let destroyed=0;
+ const s={
+   _pollError:Scheduler.prototype._pollError,
+   networkBackoff:{failure(){}},
+   onEvent:(t,d)=>events.push({t,d}),
+   sess:{win:{destroy(){destroyed++;}}},
+ };
+ const task={rid:'123456',pollFails:29,state:'idle'};
+ s._pollError(task,new Error('页内fetch失败: Failed to fetch'));
+ assert.equal(destroyed,1,'第30次失败触发重建');
+ assert.equal(events.length,1,'第30次失败触发告警');
+
+ // 同一分钟内另一房间达到30次：受60s冷却保护，不重复销毁新建中的窗口
+ const task2={rid:'654321',pollFails:29,state:'idle'};
+ s._pollError(task2,new Error('页内fetch失败: Failed to fetch'));
+ assert.equal(destroyed,1,'冷却期内不应重复销毁');
+
+ // 冷却期过后第60次失败：继续重建但不再重复弹 session-bad（每300次才再告）
+ s._lastSessionRebuildAt=Date.now()-61_000;
+ task.pollFails=59;
+ s._pollError(task,new Error('页内fetch失败: Failed to fetch'));
+ assert.equal(destroyed,2,'第60次失败应再次重建会话');
+ assert.equal(events.length,1,'第60次失败不应高频重复弹窗');
+
+ // 第300次失败：允许再次发 session-bad 告警
+ s._lastSessionRebuildAt=Date.now()-61_000;
+ task.pollFails=299;
+ s._pollError(task,new Error('页内fetch失败: Failed to fetch'));
+ assert.equal(destroyed,3);
+ assert.equal(events.length,2);
 });
