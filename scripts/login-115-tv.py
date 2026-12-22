@@ -27,9 +27,9 @@ COOKIE_PATH = os.path.expanduser("~/.config/115/backup-cookie.txt")
 TIMEOUT_SEC = 300
 
 
-def get_json(url, data=None, headers=None):
+def get_json(url, data=None, headers=None, timeout=15):
     req = bp._urlreq.Request(url, data=data, headers=headers or {"Accept": "application/json"})
-    with OPENER.open(req, timeout=10) as r:
+    with OPENER.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -68,8 +68,10 @@ def main():
     last_status = None
     while time.time() < deadline:
         try:
+            # get/status 是长轮询（服务端会挂起约 30 秒等状态变化），超时须大于 30s。
             st = get_json(
-                f"https://qrcodeapi.115.com/get/status/?uid={uid}&time={tm}&sign={sign}&_={int(time.time() * 1000)}"
+                f"https://qrcodeapi.115.com/get/status/?uid={uid}&time={tm}&sign={sign}&_={int(time.time() * 1000)}",
+                timeout=40,
             )
             status = (st.get("data") or {}).get("status")
             if status != last_status:
