@@ -26,16 +26,57 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
+# 硬性约束：115 备份 100% 走国内物理网卡直连，绝不回退代理 / TUN（Fail-Closed）。
+# 清空代理环境变量并显式 NO_PROXY=*，不读取 macOS 系统代理。
 for _k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
     os.environ.pop(_k, None)
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
 
-# 115 备份流量强制从当前物理网卡直出，避免被 xgCloud 的 TUN 隧道吃掉订阅流量。
-# 按“接口索引”绑定而非具体 IP：换 Wi-Fi / 插网线 / 换机器都能自动适配。
-# IP_BOUND_IF=25(IPPROTO_IP)、IPV6_BOUND_IF=125(IPPROTO_IPV6)，仅作用于本进程，
-# 不改系统路由、不改 xgCloud 配置，其他进程走 VPN 的行为不变。
+import ipaddress as _ipaddr
 import re as _re
 import socket as _socket
 import subprocess as _subprocess
+import urllib.parse as _urlparse
+import urllib.request as _urlreq
+
+# Fake-IP（xgCloud / sing-box DNS 劫持）与不可作为真实目标的网段。
+_FAKE_NETS = (
+    _ipaddr.ip_network("28.0.0.0/8"),
+    _ipaddr.ip_network("198.18.0.0/15"),
+    _ipaddr.ip_network("100.64.0.0/10"),
+    _ipaddr.ip_network("240.0.0.0/4"),
+)
+_BAD_NETS = _FAKE_NETS + (
+    _ipaddr.ip_network("0.0.0.0/8"),
+    _ipaddr.ip_network("10.0.0.0/8"),
+    _ipaddr.ip_network("127.0.0.0/8"),
+    _ipaddr.ip_network("169.254.0.0/16"),
+    _ipaddr.ip_network("172.16.0.0/12"),
+    _ipaddr.ip_network("192.168.0.0/16"),
+    _ipaddr.ip_network("224.0.0.0/4"),
+)
+
+
+def _ip_of(addr):
+    return addr[0] if isinstance(addr, (tuple, list)) and addr else str(addr or "")
+
+
+def _parse_ipv4(s):
+    try:
+        return _ipaddr.IPv4Address(str(s))
+    except Exception:
+        return None
+
+
+def _is_fake_ip(s):
+    ip = _parse_ipv4(s)
+    return ip is not None and any(ip in net for net in _FAKE_NETS)
+
+
+def _is_real_public_ipv4(s):
+    ip = _parse_ipv4(s)
+    return ip is not None and not any(ip in net for net in _BAD_NETS)
 
 
 def _physical_ifindex():
@@ -50,13 +91,12 @@ def _physical_ifindex():
     return _socket.if_nametoindex(name)
 
 
-try:
-    # Windows 没有 xgCloud TUN，默认路由就是物理网卡，无需绑定。
-    _UP_IF_IDX = None if os.name == "nt" else _physical_ifindex()
-except Exception as _e:
-    # 无法确定出口时跳过绑定，保证备份优先继续，不让脚本崩。
-    print(f"[warn] 无法确定物理出口，跳过接口绑定: {_e}", flush=True)
+# Windows 没有 xgCloud TUN，默认路由就是物理网卡；macOS 找不到物理出口直接失败退出，
+# 绝不降级放行（否则 35GB 上传会走 utun0 吃掉订阅流量）。
+if os.name == "nt":
     _UP_IF_IDX = None
+else:
+    _UP_IF_IDX = _physical_ifindex()
 
 if _UP_IF_IDX is not None:
     _orig_socket_init = _socket.socket.__init__
@@ -73,6 +113,58 @@ if _UP_IF_IDX is not None:
             pass  # 某些 socket 类型不支持绑定时，维持原行为
 
     _socket.socket.__init__ = _bound_socket_init
+
+# 国内 DoH（走已绑定物理网卡的 socket，绕开系统 DNS Fake-IP 与系统代理）。
+_DOH_SERVERS = ("223.5.5.5", "1.12.12.12")
+_DOH_OPENER = _urlreq.build_opener(_urlreq.ProxyHandler({}))
+_DOH_CACHE = {}
+_DOH_TTL = 300
+
+
+def _doh_resolve(host):
+    now = time.time()
+    hit = _DOH_CACHE.get(host)
+    if hit and hit[1] > now:
+        return hit[0]
+    errors = []
+    for server in _DOH_SERVERS:
+        try:
+            url = f"https://{server}/resolve?name={_urlparse.quote(host)}&type=A"
+            req = _urlreq.Request(url, headers={"Accept": "application/dns-json"})
+            with _DOH_OPENER.open(req, timeout=5) as r:
+                data = json.loads(r.read().decode("utf-8"))
+            ips = [a["data"] for a in data.get("Answer", [])
+                   if a.get("type") == 1 and _is_real_public_ipv4(a.get("data", ""))]
+            if ips:
+                ttl = min(int(data.get("TTL", 0) or _DOH_TTL), _DOH_TTL)
+                _DOH_CACHE[host] = (ips, now + max(ttl, 30))
+                return ips
+            errors.append(f"{server}: 无真实公网 A 记录")
+        except Exception as e:
+            errors.append(f"{server}: {e}")
+    raise _socket.gaierror(f"国内 DoH 解析失败，禁止回退 Fake-IP/代理: {host}; " + "; ".join(errors))
+
+
+_orig_getaddrinfo = _socket.getaddrinfo
+
+
+def _guarded_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    res = _orig_getaddrinfo(host, port, family, type, proto, flags)
+    if not host or _is_real_public_ipv4(host) or (flags & _socket.AI_PASSIVE):
+        return res
+    # 只有系统返回 Fake-IP 时才改用国内 DoH；两个 DoH 都失败会直接抛 gaierror。
+    if not any(_is_fake_ip(_ip_of(item[4])) for item in res):
+        return res
+    ips = _doh_resolve(host)
+    out = []
+    for ip in ips:
+        for item in res:
+            sockaddr = item[4]
+            out.append((_socket.AF_INET, item[1], item[2], item[3], (ip, sockaddr[1])))
+    return out
+
+
+_socket.getaddrinfo = _guarded_getaddrinfo
 
 from p115client import P115Client
 
@@ -193,16 +285,24 @@ def main():
     client = P115Client(cookie)
 
     if args.check_auth:
+        # 用备份同款 webapi 接口鉴权：user_my_info() 走的老端点会返回 115.com 跳转页。
         try:
-            resp = client.user_my_info()
+            resp = client.fs_files({"cid": 0, "limit": 1, "show_dir": 1})
         except Exception as e:
-            print(f"115 鉴权失败: {e}", file=sys.stderr, flush=True)
+            print(f"115 鉴权失败（网络或 DoH）: {e}", file=sys.stderr, flush=True)
             return 1
         if not isinstance(resp, dict) or not resp.get("state"):
-            print(f"115 鉴权无效: {resp}", file=sys.stderr, flush=True)
+            print(f"115 鉴权无效（需重新扫码登录）: {resp}", file=sys.stderr, flush=True)
             return 1
-        data = resp.get("data") or {}
-        print(f"115 鉴权通过: {data.get('uname') or '未知用户'} (uid={data.get('uid') or '?'})", flush=True)
+        uname, uid = "未知用户", "?"
+        try:
+            info = client.user_info()
+            d = (info or {}).get("data") or {}
+            uname = d.get("user_name") or d.get("uname") or uname
+            uid = d.get("user_id") or d.get("uid") or uid
+        except Exception:
+            pass
+        print(f"115 鉴权通过: {uname} (uid={uid})", flush=True)
         return 0
 
     state = load_state(args.state)
