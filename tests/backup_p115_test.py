@@ -77,5 +77,50 @@ class DohGuard(unittest.TestCase):
             self.assertEqual(self.m._guarded_getaddrinfo("webapi.115.com", 443), real)
 
 
+class CleanupOrder(unittest.TestCase):
+    def test_txt_srt_removed_before_summary_md(self):
+        import tempfile
+        import time
+        m = load_module()
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "2026-12-08凌晨_主播_03-58-48_主题_纯享版")
+            files = [base + ".mp4", base + ".srt", base + ".txt", base + ".摘要.md"]
+            old_at = (time.time() - 10 * 86400) * 1000
+            state = {}
+            for p in files:
+                with open(p, "wb") as f:
+                    f.write(b"x")
+                st = os.stat(p)
+                state[p] = {"size": st.st_size, "mtimeMs": int(st.st_mtime * 1000), "at": old_at}
+            state_path = os.path.join(d, "upload-state.json")
+            removed = []
+            orig = os.remove
+            def record(p):
+                removed.append(os.path.basename(p))
+                return orig(p)
+            with mock.patch("os.remove", side_effect=record):
+                count = m._cleanup(state, state_path, 7)
+            self.assertEqual(count, 4)
+            md_idx = next(i for i, n in enumerate(removed) if n.endswith(".摘要.md"))
+            txt_idx = next(i for i, n in enumerate(removed) if n.endswith(".txt"))
+            self.assertLess(txt_idx, md_idx, "必须先删 .txt 再删 .摘要.md，避免摘要服务误重推")
+            self.assertEqual([p for p in files if os.path.exists(p)], [])
+
+    def test_summary_md_kept_when_sibling_txt_exists(self):
+        import tempfile
+        import time
+        m = load_module()
+        with tempfile.TemporaryDirectory() as d:
+            base = os.path.join(d, "2026-12-08凌晨_主播_03-58-48_主题_纯享版")
+            txt, md = base + ".txt", base + ".摘要.md"
+            for p in (txt, md):
+                with open(p, "wb") as f:
+                    f.write(b"x")
+            old_at = (time.time() - 10 * 86400) * 1000
+            state = {md: {"size": 1, "mtimeMs": int(os.stat(md).st_mtime * 1000), "at": old_at}}
+            self.assertEqual(m._cleanup(state, os.path.join(d, "s.json"), 7), 0)
+            self.assertTrue(os.path.exists(md), ".txt 还在时绝不能删 .摘要.md")
+
+
 if __name__ == "__main__":
     unittest.main()

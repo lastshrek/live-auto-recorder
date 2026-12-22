@@ -268,6 +268,52 @@ def default_dir():
     return "D:\\抖音录制" if os.name == "nt" else "/Volumes/DATA/抖音录制"
 
 
+def _cleanup(state, state_path, keep_days):
+    """只删「已上传且现场与记账一致」且超过保留期的文件；任何对不上的都留着。"""
+    if not keep_days or keep_days <= 0:
+        return 0
+    cutoff = time.time() - keep_days * 86400
+    removed = freed = 0
+    # 摘要服务靠「有 .txt 但缺 .摘要.md」判定需要重新总结并推送。
+    # 清理时必须先删 .txt/.srt，最后删 .摘要.md；否则扫盘撞上删除间隙会
+    # 命中 .summary-cache 0.0s 重写摘要，把 7 天前的老场次又推一遍微信。
+    def _cleanup_order(item):
+        return 1 if str(item[0]).lower().endswith(".摘要.md") else 0
+
+    for path_str, rec in sorted(list(state.items()), key=_cleanup_order):
+        if not os.path.exists(path_str):
+            continue
+        if rec.get("at", 0) / 1000 > cutoff:
+            continue                                    # 未过保留期
+        try:
+            st = os.stat(path_str)
+        except OSError:
+            continue
+        if st.st_size != rec.get("size"):
+            print(f"  跳过（大小与记账不符，不删）{os.path.basename(path_str)}", flush=True)
+            continue
+        if rec.get("mtimeMs") and int(st.st_mtime * 1000) != rec["mtimeMs"]:
+            print(f"  跳过（修改时间已变，不删）{os.path.basename(path_str)}", flush=True)
+            continue
+        if str(path_str).lower().endswith(".摘要.md"):
+            sibling_txt = str(path_str)[:-len(".摘要.md")] + ".txt"
+            if os.path.exists(sibling_txt):
+                print(f"  跳过（同名 .txt 仍在，避免摘要服务误重推）{os.path.basename(path_str)}", flush=True)
+                continue
+        try:
+            os.remove(path_str)
+            removed += 1
+            freed += st.st_size
+            del state[path_str]
+            print(f"  已清理（超过 {keep_days} 天）{os.path.basename(path_str)}", flush=True)
+        except OSError as e:
+            print(f"  删除失败 {os.path.basename(path_str)}: {e}", flush=True)
+    if removed:
+        save_state(state_path, state)
+        print(f"本地清理：删除 {removed} 个文件，释放 {freed / 1073741824:.2f} GB", flush=True)
+    return removed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=default_dir())
@@ -388,36 +434,7 @@ def main():
             print(f"[{i}/{len(todo)}] 失败 {f['name'][:40]}: {e}", flush=True)
 
     # ---- 本地保留清理 ----
-    # 只删「已上传且现场与记账一致」的文件；任何对不上的都留着，宁可占空间也不丢数据。
-    if args.keep_days and args.keep_days > 0:
-        cutoff = time.time() - args.keep_days * 86400
-        removed = freed = 0
-        for path_str, rec in list(state.items()):
-            if not os.path.exists(path_str):
-                continue
-            if rec.get("at", 0) / 1000 > cutoff:
-                continue                                    # 未过保留期
-            try:
-                st = os.stat(path_str)
-            except OSError:
-                continue
-            if st.st_size != rec.get("size"):
-                print(f"  跳过（大小与记账不符，不删）{os.path.basename(path_str)}", flush=True)
-                continue
-            if rec.get("mtimeMs") and int(st.st_mtime * 1000) != rec["mtimeMs"]:
-                print(f"  跳过（修改时间已变，不删）{os.path.basename(path_str)}", flush=True)
-                continue
-            try:
-                os.remove(path_str)
-                removed += 1
-                freed += st.st_size
-                del state[path_str]
-                print(f"  已清理（超过 {args.keep_days} 天）{os.path.basename(path_str)}", flush=True)
-            except OSError as e:
-                print(f"  删除失败 {os.path.basename(path_str)}: {e}", flush=True)
-        if removed:
-            save_state(args.state, state)
-            print(f"本地清理：删除 {removed} 个文件，释放 {freed / 1073741824:.2f} GB", flush=True)
+    _cleanup(state, args.state, args.keep_days)
 
     print(f"结束，用时 {(time.time() - t0) / 60:.0f} 分钟", flush=True)
 
